@@ -1,6 +1,7 @@
 #!/bin/sh
-# Release fsr: bump Cargo.toml + Cargo.lock + package.json, commit, tag vX.Y.Z,
-# and push. The tag push triggers .github/workflows/release-rust.yml, which
+# Release fsr: bump Cargo.toml + Cargo.lock + package.json, date the
+# CHANGELOG.md [Unreleased] notes as this version, commit, tag vX.Y.Z, and
+# push. The tag push triggers .github/workflows/release-rust.yml, which
 # builds all platforms and publishes the GitHub Release the installers download.
 #
 #   scripts/release.sh patch|minor|major|X.Y.Z [--yes] [--no-test] [--watch] [--dry-run]
@@ -45,9 +46,25 @@ fi
 git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 && err "tag $tag already exists on origin"
 [ -f .github/workflows/release-rust.yml ] || err ".github/workflows/release-rust.yml is missing; the tag push would build nothing"
 
+# CHANGELOG.md: the notes under [Unreleased] become this release's section.
+today="$(date +%Y-%m-%d)"
+notes=none
+if [ -f CHANGELOG.md ] && grep -q '^## \[Unreleased\]' CHANGELOG.md; then
+  if perl -0ne 'exit(/^## \[Unreleased\][^\n]*\n\s*(?:^## |\z)/m ? 0 : 1)' CHANGELOG.md; then
+    notes=empty
+  else
+    notes=yes
+  fi
+fi
+
 echo "Release $tag on $branch"
 echo "  Cargo.toml   $cur -> $new"
 echo "  package.json $cur -> $new"
+case "$notes" in
+  yes) echo "  CHANGELOG.md [Unreleased] -> [$new] - $today" ;;
+  empty) echo "  CHANGELOG.md [Unreleased] is empty: [$new] - $today will have no notes" ;;
+  none) echo "  CHANGELOG.md has no [Unreleased] section: left as is" ;;
+esac
 [ "$dry" = 1 ] && { echo "(dry run, nothing changed)"; exit 0; }
 if [ "$yes" != 1 ]; then
   printf 'Continue? [y/N] '
@@ -64,10 +81,20 @@ export NAME="$name"
 [ -f Cargo.lock ] && perl -0pi -e 's/(\nname = "\Q$ENV{NAME}\E"\nversion = ")[^"]*"/${1}$ENV{NEW}"/' Cargo.lock
 [ -f package.json ] && perl -0pi -e 's/("version"\s*:\s*")[^"]*"/${1}$ENV{NEW}"/' package.json
 
-grep -q "^version = \"$new\"" Cargo.toml || err "failed to update Cargo.toml"
-[ -f package.json ] && grep -q "\"version\": \"$new\"" package.json || err "failed to update package.json"
+restore() {
+  for f in Cargo.toml Cargo.lock package.json CHANGELOG.md; do
+    git checkout -- "$f" 2>/dev/null || true
+  done
+}
+grep -q "^version = \"$new\"" Cargo.toml || { restore; err "failed to update Cargo.toml"; }
+[ -f package.json ] && grep -q "\"version\": \"$new\"" package.json || { restore; err "failed to update package.json"; }
 
-restore() { git checkout -- Cargo.toml Cargo.lock package.json 2>/dev/null; }
+# Keep [Unreleased] (empty) for the next release's notes.
+if [ "$notes" != none ]; then
+  export TODAY="$today"
+  perl -0pi -e 's/^(## \[Unreleased\][^\n]*\n)/${1}\n## [$ENV{NEW}] - $ENV{TODAY}\n/m' CHANGELOG.md
+  grep -q "^## \[$new\] - $today\$" CHANGELOG.md || { restore; err "failed to update CHANGELOG.md"; }
+fi
 if [ "$test" = 1 ]; then
   echo "Running cargo test..."
   cargo test --quiet || { restore; err "tests failed; versions restored"; }
@@ -75,6 +102,7 @@ fi
 cargo metadata --locked --format-version 1 >/dev/null || { restore; err "Cargo.lock out of date; versions restored"; }
 
 git add Cargo.toml Cargo.lock package.json
+[ "$notes" != none ] && git add CHANGELOG.md
 git commit -q -m "VERSION $new"
 git tag -a "$tag" -m "VERSION $new"
 git push -q origin "$branch"
