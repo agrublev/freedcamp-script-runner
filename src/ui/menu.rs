@@ -44,6 +44,10 @@ pub const MENU: &[(&str, &str)] = &[
     ),
     ("completion", "Manage shell tab completions"),
     (
+        "agents",
+        "Let AI agents (Claude Code, Codex, Grok…) read fscripts.md",
+    ),
+    (
         "greet",
         "Install a shell greeting that reminds you to run fsr when fscripts.md is present",
     ),

@@ -24,7 +24,7 @@ pub fn run(cmd: &str, args: &[&str], cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-fn capture(cmd: &str, args: &[&str], cwd: &Path) -> Result<String> {
+pub(crate) fn capture(cmd: &str, args: &[&str], cwd: &Path) -> Result<String> {
     let o = Command::new(cmd)
         .args(args)
         .current_dir(cwd)

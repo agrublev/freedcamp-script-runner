@@ -22,6 +22,15 @@ struct Cli {
         action = clap::ArgAction::Version
     )]
     show_version: (),
+    /// SessionStart hook entry point written by `fsr agents install`. A flag,
+    /// so fsr releases without it exit with a usage error instead of running
+    /// a task named `agents`.
+    #[arg(long = "agents-hook", hide = true)]
+    agents_hook: bool,
+    /// The same, for `fsr agents install --global`: quiet where the project's
+    /// own hook already shows the summary.
+    #[arg(long = "agents-hook-global", hide = true)]
+    agents_hook_global: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -154,6 +163,26 @@ enum Cmd {
         #[arg(short, long)]
         status: bool,
     },
+    /// Let AI coding agents (Claude Code, Codex, Grok…) read fscripts.md and its # Agent Guide
+    Agents {
+        /// install | uninstall | status | summary (status, then an offer to install, when omitted)
+        action: Option<String>,
+        /// Also write GEMINI.md for Gemini CLI
+        #[arg(long)]
+        gemini: bool,
+        /// Don't add the Claude Code SessionStart hook to .claude/settings.json
+        #[arg(long)]
+        no_hook: bool,
+        /// With `summary`: print the SessionStart hook JSON
+        #[arg(long)]
+        hook: bool,
+        /// Install without asking (bare `fsr agents` on a terminal)
+        #[arg(short, long)]
+        yes: bool,
+        /// Only the Claude Code hook, in your user settings (~/.claude/settings.json): every project with an fscripts.md
+        #[arg(long)]
+        global: bool,
+    },
     /// Install a shell greeting that reminds you to run fsr when fscripts.md is present
     Greet {
         /// install | uninstall | status
@@ -205,6 +234,14 @@ fn real_main() -> Result<i32> {
     let (profile, rest) = get_env_arg(&argv[1..]);
     let cli = Cli::parse_from(std::iter::once(argv[0].clone()).chain(rest));
     let cwd = std::env::current_dir()?;
+    if cli.agents_hook || cli.agents_hook_global {
+        let scope = if cli.agents_hook_global {
+            fsr::agents::hook::Scope::User
+        } else {
+            fsr::agents::hook::Scope::Project
+        };
+        return fsr::agents::hook_entry(&cwd, scope);
+    }
     let cache = Cache::new(fsr::cache::default_dir());
     // One Node host per run: the menu reuses it instead of a separate `list` spawn.
     let mut pre_host: Option<Result<Option<fsr::plugins::Host>>> = None;
@@ -265,6 +302,14 @@ fn real_main() -> Result<i32> {
                 yes: false,
             },
             Some("plugins") => Cmd::Plugins,
+            Some("agents") => Cmd::Agents {
+                action: None,
+                gemini: false,
+                no_hook: false,
+                hook: false,
+                yes: false,
+                global: false,
+            },
             Some("greet") => Cmd::Greet {
                 action: None,
                 shell: None,
@@ -475,6 +520,25 @@ fn real_main() -> Result<i32> {
             force,
             yes,
         } => fsr::builtins::cmd_greet(action.as_deref(), shell, force, yes),
+        Cmd::Agents {
+            action,
+            gemini,
+            no_hook,
+            hook,
+            yes,
+            global,
+        } => fsr::agents::cmd_agents(
+            &cwd,
+            action.as_deref(),
+            &fsr::agents::Opts {
+                gemini,
+                no_hook,
+                hook,
+                yes,
+                global,
+            },
+            tty(),
+        ),
         Cmd::NpmPublish { tag, yes } => fsr::builtins::cmd_publish(&cwd, tag, yes),
         Cmd::External(args) => {
             let name = &args[0];

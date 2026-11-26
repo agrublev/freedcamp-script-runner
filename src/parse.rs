@@ -3,6 +3,8 @@
 //! `#` headings are categories, `##` headings are tasks. The paragraph and the
 //! code block following a task heading become its description and script.
 //! `## [env:name]` starts an environment profile section within a category.
+//! `# Agent Guide` is reserved for AI-agent rules (see `crate::agents`): it is
+//! neither a category nor a source of tasks.
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 use std::path::Path;
@@ -114,7 +116,7 @@ fn paragraph_raw(md: &str, r: std::ops::Range<usize>) -> String {
     md[start..r.end].trim_end_matches(['\n', '\r']).to_string()
 }
 
-fn heading_text(raw: &str) -> String {
+pub(crate) fn heading_text(raw: &str) -> String {
     let line = raw.lines().next().unwrap_or("").trim();
     let line = line.trim_start_matches('#').trim();
     // strip optional closing #'s (ATX)
@@ -124,6 +126,20 @@ fn heading_text(raw: &str) -> String {
     } else {
         line.to_string()
     }
+}
+
+/// Title of the reserved section that holds rules for AI coding agents.
+pub const AGENT_GUIDE: &str = "Agent Guide";
+
+/// True for an `Agent Guide` heading: case-insensitive, emoji and punctuation
+/// ignored (`# 🤖 Agent Guide` counts).
+pub fn is_agent_guide(heading: &str) -> bool {
+    let words: Vec<String> = heading
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect())
+        .filter(|w: &String| !w.is_empty())
+        .collect();
+    words.join(" ").eq_ignore_ascii_case(AGENT_GUIDE)
 }
 
 fn env_section(text: &str) -> Option<&str> {
@@ -140,6 +156,7 @@ pub fn parse(md: &str) -> Parsed {
     let mut current = String::new();
     let mut order = 0;
     let mut env: Option<String> = None;
+    let mut in_guide = false;
 
     fn ensure<'a>(cats: &'a mut Vec<Category>, name: &str) -> &'a mut Category {
         if let Some(i) = cats.iter().position(|c| c.name == name) {
@@ -154,7 +171,10 @@ pub fn parse(md: &str) -> Parsed {
 
     for (i, b) in toks.iter().enumerate() {
         match b {
+            Block::Heading(1, text) if is_agent_guide(text) => in_guide = true,
+            Block::Heading(2, _) if in_guide => {}
             Block::Heading(1, text) => {
+                in_guide = false;
                 order = 0;
                 env = None;
                 current = text.clone();
@@ -456,6 +476,76 @@ mod tests {
             "node deploy.js staging"
         );
         assert!(filter_by_env(&p, "nope").categories.is_empty());
+    }
+    #[test]
+    fn agent_guide_section_holds_no_tasks() {
+        let p = parse(&md(&[
+            "# Agent Guide",
+            "",
+            "Rules for agents.",
+            "",
+            "## Commits",
+            "",
+            "Use Conventional Commits.",
+            "",
+            "```bash",
+            "# a comment, not a heading",
+            "git commit -m 'feat: x'",
+            "```",
+            "",
+            "## Branches",
+            "",
+            "# Build",
+            "",
+            "Compile.",
+            "",
+            "## build",
+            "",
+            "```bash",
+            "cargo build",
+            "```",
+            "",
+        ]));
+        let cats: Vec<_> = p.categories.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(cats, ["Build"]);
+        let tasks: Vec<_> = p.all_tasks.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(tasks, ["build"]);
+        assert_eq!(find(&p, "build").order, 0);
+    }
+    #[test]
+    fn agent_guide_heading_variants() {
+        for h in [
+            "Agent Guide",
+            "agent guide",
+            "🤖 Agent Guide",
+            "  Agent   Guide ",
+        ] {
+            assert!(is_agent_guide(h), "{h}");
+        }
+        for h in [
+            "Agents",
+            "Agent",
+            "Agent Guides",
+            "Agent Guide Tasks",
+            "Build",
+        ] {
+            assert!(!is_agent_guide(h), "{h}");
+        }
+    }
+    #[test]
+    fn other_agent_categories_keep_their_tasks() {
+        let p = parse(&md(&[
+            "# Agents",
+            "",
+            "## agents:start",
+            "",
+            "```bash",
+            "node agents.js",
+            "```",
+            "",
+        ]));
+        assert_eq!(p.categories[0].name, "Agents");
+        assert_eq!(find(&p, "agents:start").script, "node agents.js");
     }
     #[test]
     fn parse_script_file_missing_empty_and_toc() {
