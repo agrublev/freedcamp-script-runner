@@ -16,6 +16,9 @@
     + [list installed plugins](#list-installed-plugins)
   * [📋 table of contents](#%F0%9F%93%8B-table-of-contents)
   * [🩺 doctor](#%F0%9F%A9%BA-doctor)
+  * [🤖 AI agents (Claude Code, Codex, Grok…)](#%F0%9F%A4%96-ai-agents-claude-code-codex-grok)
+    + [the Agent Guide section](#the-agent-guide-section)
+    + [the summary on open](#the-summary-on-open)
   * [😤 why not just use package.json?](#%F0%9F%98%A4-why-not-just-use-packagejson)
   * [📝 the fscripts.md format](#%F0%9F%93%9D-the-fscriptsmd-format)
   * [another-script](#another-script)
@@ -159,6 +162,7 @@ Real Node.js. Executed directly. Documented inline. No extra files. 💥
 | 💬 `fsr commit`      | stage + commit with AI-generated conventional commit messages        |
 | 🔌 `fsr plugins`     | list all installed plugins (built-in and npm `fscr-plugin-*`)       |
 | 👋 `fsr greet`       | install a shell greeting that reminds you to run `fsr` when `fscripts.md` is present |
+| 🤖 `fsr agents`      | make Claude Code, Codex, Grok & co. read `fscripts.md` and its `# Agent Guide` ([details](#-ai-agents-claude-code-codex-grok)) |
 
 > ℹ️ `fsr -v` / `fsr --version` prints the installed `fscr` version.
 
@@ -335,6 +339,77 @@ fsr doctor --fix      # 🔧 auto-fix where possible
 fsr doctor --json     # 📊 output results as JSON (great for CI)
 fsr doctor --verbose  # 🔬 show everything
 ```
+
+---
+
+## 🤖 AI agents (Claude Code, Codex, Grok…)
+
+Make every coding agent you open in the folder read `fscripts.md`, so you can just say "start the app", "run the tests" or "release" and it runs the right task the way your team works.
+
+```bash
+fsr agents install    # 🔌 wire it up (run again any time: it only fixes what's missing)
+fsr agents status     # 🔍 what's set up, what's missing (changes nothing)
+fsr agents summary    # 📜 the quick summary agents show when they open
+fsr agents uninstall  # 🧹 remove what fsr wrote (your own text stays)
+
+fsr agents install --global    # 🌍 just the Claude Code hook, for every project (~/.claude/settings.json)
+fsr agents uninstall --global  # 🧹 take it out again
+```
+
+`install` does four things:
+
+| file                    | what fsr writes                                                                                     |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `fscripts.md`           | an `# Agent Guide` section (only when missing): commits, branches, pull requests, which task answers "start the app" / "release" |
+| `AGENTS.md`             | a short block: read `fscripts.md`, follow its `# Agent Guide`, run tasks with `fsr run <task>`, open with a summary. Read by Codex, Grok, Cursor, Copilot, opencode, Amp and most other agents |
+| `CLAUDE.md`             | `@AGENTS.md` and `@fscripts.md` imports, so Claude Code loads both files (the whole `fscripts.md`) into every session. Needed because it skips `AGENTS.md` whenever a `CLAUDE.md` exists, even in a parent folder |
+| `.claude/settings.json` | a SessionStart hook: Claude Code shows the summary the moment a session opens (`--no-hook` to skip). Your other settings and hooks stay; the file is re-saved with sorted keys |
+
+Add `--gemini` to also write `GEMINI.md` for Gemini CLI. fsr only edits the text between its `<!-- fsr:agents:start -->` markers and its own hook entry; everything else in those files stays yours. Bare `fsr agents` shows the status and offers to install (`-y` skips the question).
+
+`--global` writes nothing in the project: it adds only the hook, to your own Claude Code settings (`$CLAUDE_CONFIG_DIR/settings.json` when that is set; a dotfiles symlink stays a symlink). Every folder with an `fscripts.md` then shows the summary on open and tells Claude where the rules are, even without `AGENTS.md`. Folders without one stay silent. Where a project has its own fsr hook, the global one steps aside, so you never see the summary twice. Your other settings stay, but the file is re-saved with sorted keys, and `uninstall --global` leaves it in place (as `{}` if nothing else was in it).
+
+### the Agent Guide section
+
+`# Agent Guide` is reserved: it's rules for agents, not a task group, so its `##` subsections never show up in the picker. The starter fsr writes detects your main branch and your start / test / build / release / deploy tasks. Edit it to match how you work:
+
+```markdown
+# Agent Guide
+
+## Commits
+
+Use Conventional Commits (`feat:`, `fix:`, `docs:`…) with a short imperative subject. Commit only when the user asks.
+
+## Branches
+
+Never commit directly to `main`. Start every new feature or fix on its own branch off `main`, named `feat/<topic>` or `fix/<topic>`.
+
+## Pull requests
+
+Open a pull request into `main` when a branch is ready, and never merge it yourself.
+
+## Running tasks
+
+Run tasks with `fsr run <task>`. When the user asks to:
+
+- start the app: `fsr run start:web`
+- release: `fsr run release` (only when asked)
+```
+
+### the summary on open
+
+| agent       | when you see the summary                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| Claude Code | the moment a new session opens (SessionStart hook), and again after `/clear`; not on `--resume` / `--continue` |
+| Codex, Grok, Gemini, others | at the top of the agent's first reply (they wait for your first message) |
+
+> ℹ️ Agents load project files and hooks only once you trust the folder (each agent asks on first launch). The hook runs `fsr --agents-hook` and stays silent when `fsr` isn't installed or is too old to know it.
+>
+> ℹ️ Using nested `AGENTS.md` files in subfolders (monorepos)? Claude Code skips every `AGENTS.md` once a `CLAUDE.md` exists above it, so add a `CLAUDE.md` with `@AGENTS.md` next to each of them.
+>
+> ℹ️ Starting Claude Code in a subfolder? It asks once to **allow external CLAUDE.md imports** (the root `CLAUDE.md` imports files outside that subfolder). Choose yes, or it won't load `AGENTS.md` and `fscripts.md`.
+>
+> ℹ️ Already have a task named `agents`? Run it with `fsr run agents`.
 
 ---
 
@@ -533,6 +608,7 @@ fsr run push --env production  # runs: docker push registry/myapp:production
 -   📋 Run `fsr toc` after adding new scripts — keeps your `fscripts.md` navigable
 -   🩺 Run `fsr doctor` when something feels off — it'll tell you what's wrong
 -   💬 Run `fsr commit` to stage and commit with AI-written conventional commit messages
+-   🤖 Run `fsr agents install` once, then tell Claude Code, Codex or Grok "start the app": they follow your `# Agent Guide`
 -   🌍 Use `## [env:staging]` / `## [env:production]` sections and `fsr --env staging` in CI — one `fscripts.md`, zero duplicated scripts
 
 ---

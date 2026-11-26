@@ -29,6 +29,7 @@ src/
   encryption.rs      # encrypt/decrypt (OpenSSL/CryptoJS-compatible)
   release.rs         # bump + upgrade
   ai_commit.rs       # AI-powered commit grouping (Anthropic API)
+  agents/            # fsr agents: # Agent Guide, AGENTS.md / CLAUDE.md blocks, SessionStart hook
   ...
 src/plugins/host.mjs  # JSON-lines plugin host, embedded into the binary
 tests/                # cargo tests + golden fixtures from the JS era
