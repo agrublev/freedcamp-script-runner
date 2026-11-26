@@ -1,3 +1,9 @@
+- [Agent Guide](#agent-guide)
+  * [Commits](#commits)
+  * [Branches](#branches)
+  * [Pull requests](#pull-requests)
+  * [Running tasks](#running-tasks)
+  * [Releases and deploys](#releases-and-deploys)
 - [Fun](#fun)
   * [awesome](#awesome)
   * [env:test](#envtest)
@@ -15,6 +21,35 @@
   * [test](#test)
   * [test:watch](#testwatch)
 <!-- end toc -->
+
+# Agent Guide
+
+Rules for AI coding agents (Claude Code, Codex, Grok, Gemini, Cursor…) working in this repo; `fsr agents install` points them here. Every other section of this file is a group of runnable tasks.
+
+## Commits
+
+Use Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `chore:`…) with a short imperative subject. Commit only when the user asks: stage the files you changed by name with `git add` and write the message yourself. Before committing, run `cargo fmt`, `cargo clippy` and `fsr run test`; every change to `src/` needs a test. Add each user-facing change as a line under `## [Unreleased]` in `CHANGELOG.md`.
+
+## Branches
+
+Never commit directly to `Development`. Start every new feature or fix on its own branch off `Development`, named `feat/<topic>` or `fix/<topic>`.
+
+## Pull requests
+
+Open a pull request into `Development` when a branch is ready, and never merge it yourself. Use `gh pr create --base Development --fill`.
+
+## Running tasks
+
+Run tasks with `fsr run <task>` instead of retyping their commands. When the user asks to:
+
+- start the app: `fsr run start`
+- run the tests: `fsr run test`
+- build: `fsr run build`
+- release: `fsr run release` (patch) or `fsr run release:tag` (minor), only when asked
+
+## Releases and deploys
+
+Only when the user explicitly asks, from a clean `Development` after the PR is merged. Both release tasks run `scripts/release.sh`: it bumps the version, dates the `[Unreleased]` notes in `CHANGELOG.md` as that version, runs the tests, then commits, tags and pushes, and the tag publishes the GitHub Release. Confirm the version bump first.
 
 # Fun
 
@@ -78,7 +113,7 @@ Scripts for cutting and publishing new versions of the binary.
 
 ## release
 
-Bumps the version in `Cargo.toml`, `Cargo.lock`, and `package.json`, runs `cargo test`, then commits, tags `vX.Y.Z` and pushes. The tag triggers `.github/workflows/release-rust.yml`, which builds every platform and publishes the GitHub Release the installers download from.
+Bumps the version in `Cargo.toml`, `Cargo.lock`, and `package.json`, turns the `## [Unreleased]` notes in `CHANGELOG.md` into `## [X.Y.Z] - <date>`, runs `cargo test`, then commits, tags `vX.Y.Z` and pushes. The tag triggers `.github/workflows/release-rust.yml`, which builds every platform and publishes the GitHub Release the installers download from.
 
 ```bash
 sh scripts/release.sh patch

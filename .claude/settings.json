@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "fsr --agents-hook; exit 0",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "startup|clear"
+      }
+    ]
+  }
+}
