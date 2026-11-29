@@ -5,8 +5,8 @@
 .amp/portals/*
 
 # Landing page build output and deps (vite)
-website/dist/
-website/node_modules/
+dist
+node_modules/
 
 # Environment
 .env
