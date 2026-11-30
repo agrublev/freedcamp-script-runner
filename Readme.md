@@ -361,7 +361,7 @@ fsr agents uninstall --global  # 🧹 take it out again
 | file                    | what fsr writes                                                                                     |
 | ----------------------- | --------------------------------------------------------------------------------------------------- |
 | `fscripts.md`           | an `# Agent Guide` section (only when missing): commits, branches, pull requests, which task answers "start the app" / "release" |
-| `AGENTS.md`             | a short block: read `fscripts.md`, follow its `# Agent Guide`, run tasks with `fsr run <task>`, open with a summary. Read by Codex, Grok, Cursor, Copilot, opencode, Amp and most other agents |
+| `AGENTS.md`             | a short block: read `fscripts.md`, follow its `# Agent Guide`, run tasks with `fsr run <task>` (also in sequence, in parallel or per `--env`), offer to move `package.json` scripts into `fscripts.md`, open with a summary. Read by Codex, Grok, Cursor, Copilot, opencode, Amp and most other agents |
 | `CLAUDE.md`             | `@AGENTS.md` and `@fscripts.md` imports, so Claude Code loads both files (the whole `fscripts.md`) into every session. Needed because it skips `AGENTS.md` whenever a `CLAUDE.md` exists, even in a parent folder |
 | `.claude/settings.json` | a SessionStart hook: Claude Code shows the summary the moment a session opens (`--no-hook` to skip). Your other settings and hooks stay; the file is re-saved with sorted keys |
 
