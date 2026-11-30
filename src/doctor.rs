@@ -400,15 +400,15 @@ pub fn cmd_doctor(cwd: &Path, cache: &Cache, fix: bool, json: bool, verbose: boo
                     println!("\x1b[90m   {}\x1b[0m", c.detail);
                 }
             }
-            if c.name == "fscriptsFile" && !c.passed {
-                if let Some(m) = &fix_message {
-                    if m.starts_with("Fix failed") {
-                        println!("\x1b[33m   Attempting to fix...\x1b[0m");
-                        println!("\x1b[31m   ✗ {m}\x1b[0m");
-                    } else {
-                        println!("\x1b[33m   Attempting to fix...\x1b[0m");
-                        println!("\x1b[32m   ✓ Fixed: {m}\x1b[0m");
-                    }
+            if c.name == "fscriptsFile"
+                && !c.passed
+                && let Some(m) = &fix_message
+            {
+                println!("\x1b[33m   Attempting to fix...\x1b[0m");
+                if m.starts_with("Fix failed") {
+                    println!("\x1b[31m   ✗ {m}\x1b[0m");
+                } else {
+                    println!("\x1b[32m   ✓ Fixed: {m}\x1b[0m");
                 }
             }
             println!();

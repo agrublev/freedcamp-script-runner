@@ -166,7 +166,7 @@ pub fn cmd_selfupdate(yes: bool) -> Result<i32> {
         file.flush().ok();
     }
 
-    log(&format!("\x1b[36mVerifying SHA-256...\x1b[39m"));
+    log("\x1b[36mVerifying SHA-256...\x1b[39m");
     {
         let resp = http(&sum_url, 60)?;
         if !resp.status().is_success() {
