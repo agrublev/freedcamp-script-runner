@@ -1,0 +1,16 @@
+# Line endings: LF in the repository and in every checkout, so the parser
+# fixtures and snapshot tests are the same bytes on Windows.
+* text=auto eol=lf
+*.ps1 text eol=lf
+*.png binary
+*.gif binary
+*.ico binary
+
+# GitHub language bar: fsr is a Rust CLI. The website, the coverage report and
+# the test fixtures are not what the project is written in.
+website/** linguist-documentation
+coverage/** linguist-generated
+docs/** linguist-documentation
+tests/rust_fixtures/** linguist-generated
+tests/ui_snapshots/** linguist-generated
+*.md linguist-documentation

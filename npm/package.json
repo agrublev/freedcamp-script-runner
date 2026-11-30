@@ -1,0 +1,33 @@
+{
+    "name": "fscr",
+    "version": "7.7.4",
+    "description": "fsr: a Markdown task runner. Write the task once; people and agents both run it. This package downloads the native fsr binary.",
+    "bin": {
+        "fsr": "bin/fsr.js",
+        "fscr": "bin/fsr.js"
+    },
+    "files": [
+        "bin/fsr.js",
+        "lib.js",
+        "README.md"
+    ],
+    "keywords": [
+        "task-runner",
+        "markdown",
+        "cli",
+        "scripts",
+        "fscripts"
+    ],
+    "homepage": "https://fscr.one",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/agrublev/freedcamp-script-runner.git",
+        "directory": "npm"
+    },
+    "bugs": "https://github.com/agrublev/freedcamp-script-runner/issues",
+    "license": "MIT",
+    "author": "Angel Grablev <agrublev@gmail.com>",
+    "engines": {
+        "node": ">=18"
+    }
+}

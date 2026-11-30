@@ -1,0 +1,35 @@
+name: Set up fsr
+description: Install fsr, the Markdown task runner, and put it on PATH. Then run tasks with `fsr run <task>`.
+author: Freedcamp
+branding:
+  icon: terminal
+  color: green
+inputs:
+  version:
+    description: Release to install, for example v7.7.4. Default is the latest release.
+    required: false
+    default: latest
+runs:
+  using: composite
+  steps:
+    - name: Install fsr (macOS, Linux)
+      if: runner.os != 'Windows'
+      shell: sh
+      env:
+        FSR_VERSION: ${{ inputs.version }}
+        FSR_INSTALL_DIR: ${{ runner.temp }}/fsr-bin
+      run: |
+        sh "$GITHUB_ACTION_PATH/../install.sh"
+        echo "$FSR_INSTALL_DIR" >> "$GITHUB_PATH"
+    - name: Install fsr (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        FSR_VERSION: ${{ inputs.version }}
+        FSR_INSTALL_DIR: ${{ runner.temp }}\fsr-bin
+      run: |
+        & "$env:GITHUB_ACTION_PATH\..\install.ps1"
+        Add-Content -Path $env:GITHUB_PATH -Value $env:FSR_INSTALL_DIR
+    - name: Show version
+      shell: bash
+      run: fsr --version

@@ -1,0 +1,6 @@
+target
+website
+coverage
+.git
+node_modules
+docs

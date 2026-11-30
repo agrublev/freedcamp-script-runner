@@ -1,7 +1,13 @@
 #!/bin/sh
 # fsr installer for macOS and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.sh | sh
-# Options (env): FSR_VERSION=v7.7.0 (default: latest), FSR_INSTALL_DIR=~/.local/bin
+#   curl -fsSL https://fscr.one/install.sh | sh
+# The same file is attached to every GitHub Release:
+#   curl -fsSL https://github.com/agrublev/freedcamp-script-runner/releases/latest/download/install.sh | sh
+# Options (env):
+#   FSR_VERSION=v7.7.4      install that release (default: latest)
+#   FSR_INSTALL_DIR=~/bin   install there (default: ~/.local/bin)
+#   FSR_SKIP_VERIFY=1       install even when the checksum can't be downloaded
+#                           (a checksum that does not match always stops)
 set -eu
 
 REPO="agrublev/freedcamp-script-runner"
@@ -50,16 +56,21 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 printf 'Downloading %s (%s)...\n' "$name" "$VERSION"
 fetch "$base/$name.tar.gz" "$tmp/$name.tar.gz" || err "download failed: $base/$name.tar.gz"
 
-if fetch "$base/$name.tar.gz.sha256" "$tmp/sum" 2>/dev/null; then
+if fetch "$base/$name.tar.gz.sha256" "$tmp/sum" 2>/dev/null && [ -s "$tmp/sum" ]; then
   want="$(cut -d' ' -f1 <"$tmp/sum")"
   if command -v sha256sum >/dev/null 2>&1; then
     got="$(sha256sum "$tmp/$name.tar.gz" | cut -d' ' -f1)"
-  else
+  elif command -v shasum >/dev/null 2>&1; then
     got="$(shasum -a 256 "$tmp/$name.tar.gz" | cut -d' ' -f1)"
+  else
+    err "sha256sum or shasum is required to check the download (FSR_SKIP_VERIFY=1 skips the check)"
   fi
-  [ "$want" = "$got" ] || err "checksum mismatch (expected $want, got $got)"
+  [ "$want" = "$got" ] || err "checksum mismatch (expected $want, got $got): the download is damaged or was changed, nothing was installed"
+  echo "Checksum OK."
+elif [ "${FSR_SKIP_VERIFY:-}" = 1 ]; then
+  echo "warning: no checksum for $name.tar.gz, installing without the check (FSR_SKIP_VERIFY=1)" >&2
 else
-  echo "warning: no checksum file found, skipping verification" >&2
+  err "could not download the checksum ($base/$name.tar.gz.sha256), so the download can't be checked. Nothing was installed. Try again, or set FSR_SKIP_VERIFY=1 to install without the check."
 fi
 
 tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
@@ -69,13 +80,25 @@ install -m 755 "$tmp/$name/fsr" "$DIR/fsr" 2>/dev/null || { cp "$tmp/$name/fsr" 
 [ "$os" = macos ] && xattr -d com.apple.quarantine "$DIR/fsr" 2>/dev/null || true
 
 printf '\033[32m✓\033[0m installed %s\n' "$("$DIR/fsr" --version 2>/dev/null || echo fsr) -> $DIR/fsr"
+on_path=1
 case ":$PATH:" in
   *":$DIR:"*) ;;
   *)
+    on_path=0
     echo
-    echo "$DIR is not on your PATH. Add it:"
+    echo "$DIR is not on your PATH. Add it, then open a new terminal:"
     echo "  bash/zsh: echo 'export PATH=\"$DIR:\$PATH\"' >> ~/.zshrc   (or ~/.bashrc)"
     echo "  fish:     fish_add_path $DIR"
     ;;
 esac
-command -v node >/dev/null 2>&1 || echo "note: plugins need Node 22+ (core fsr works without it)"
+# An older fsr earlier on PATH (npm's `fscr`, a cargo build) would still be the one that runs.
+first="$(command -v fsr 2>/dev/null || true)"
+if [ "$on_path" = 1 ] && [ -n "$first" ] && [ "$first" != "$DIR/fsr" ]; then
+  echo
+  echo "warning: another fsr comes first on your PATH: $first"
+  echo "  ($("$first" --version 2>/dev/null || echo 'version unknown'))"
+  echo "  Remove it (for the old npm package: npm uninstall -g fscr), or put $DIR earlier on PATH."
+elif [ "$on_path" = 1 ]; then
+  echo "Run 'fsr init' in a project to create fscripts.md. (An already-open terminal may need 'hash -r' or a new window to find fsr.)"
+fi
+command -v node >/dev/null 2>&1 || echo "note: JavaScript task blocks and plugins need Node.js (22+ for plugins); everything else works without it"

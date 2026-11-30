@@ -1,5 +1,6 @@
 #!/bin/sh
-# Release fsr: bump Cargo.toml + Cargo.lock + package.json, date the
+# Release fsr: bump Cargo.toml + Cargo.lock + package.json + npm/package.json,
+# point the install commands in the docs at the new tag, date the
 # CHANGELOG.md [Unreleased] notes as this version, commit, tag vX.Y.Z, and
 # push. The tag push triggers .github/workflows/release-rust.yml, which
 # builds all platforms and publishes the GitHub Release the installers download.
@@ -59,7 +60,8 @@ fi
 
 echo "Release $tag on $branch"
 echo "  Cargo.toml   $cur -> $new"
-echo "  package.json $cur -> $new"
+echo "  package.json $cur -> $new (and npm/package.json)"
+echo "  install commands in the docs -> $tag"
 case "$notes" in
   yes) echo "  CHANGELOG.md [Unreleased] -> [$new] - $today" ;;
   empty) echo "  CHANGELOG.md [Unreleased] is empty: [$new] - $today will have no notes" ;;
@@ -80,9 +82,16 @@ name="$(perl -0ne 'print $1 if /\[package\][^\[]*?\nname\s*=\s*"([^"]*)"/' Cargo
 export NAME="$name"
 [ -f Cargo.lock ] && perl -0pi -e 's/(\nname = "\Q$ENV{NAME}\E"\nversion = ")[^"]*"/${1}$ENV{NEW}"/' Cargo.lock
 [ -f package.json ] && perl -0pi -e 's/("version"\s*:\s*")[^"]*"/${1}$ENV{NEW}"/' package.json
+[ -f npm/package.json ] && perl -0pi -e 's/("version"\s*:\s*")[^"]*"/${1}$ENV{NEW}"/' npm/package.json
+# The documented install commands fetch the installer of a released tag, never
+# of a branch: move them to the tag this release creates.
+tagged="Readme.md docs/install.md setup-fsr/README.md"
+for f in $tagged; do
+  [ -f "$f" ] && perl -pi -e 's{(freedcamp-script-runner/)v\d+\.\d+\.\d+(/install\.(?:sh|ps1))}{${1}v$ENV{NEW}${2}}g; s{(setup-fsr\@)v\d+\.\d+\.\d+}{${1}v$ENV{NEW}}g' "$f"
+done
 
 restore() {
-  for f in Cargo.toml Cargo.lock package.json CHANGELOG.md; do
+  for f in Cargo.toml Cargo.lock package.json npm/package.json CHANGELOG.md $tagged; do
     git checkout -- "$f" 2>/dev/null || true
   done
 }
@@ -102,6 +111,8 @@ fi
 cargo metadata --locked --format-version 1 >/dev/null || { restore; err "Cargo.lock out of date; versions restored"; }
 
 git add Cargo.toml Cargo.lock package.json
+[ -f npm/package.json ] && git add npm/package.json
+for f in $tagged; do [ -f "$f" ] && git add "$f"; done
 [ "$notes" != none ] && git add CHANGELOG.md
 git commit -q -m "VERSION $new"
 git tag -a "$tag" -m "VERSION $new"

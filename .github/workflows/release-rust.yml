@@ -1,22 +1,28 @@
 name: Release (Rust binaries)
 
-# Push a tag like v7.7.0 to build every platform and attach the binaries to a
-# GitHub Release. "Run workflow" (manual) builds them as downloadable artifacts only.
+# Push a tag like v7.7.0 to build every platform and publish a GitHub Release.
+# The nightly run and "Run workflow" (manual) only build, as downloadable
+# artifacts: pull requests and pushes are covered by test.yml.
 on:
   push:
-    tags: ["v*"]            # builds + GitHub Release
-    branches: [Development]  # builds only (artifacts), no release
+    tags: ["v*"]
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
+# Nothing here can write unless a job asks for it.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
+# Actions are pinned to a commit (the tag is in the comment).
 jobs:
   build:
     name: ${{ matrix.target }}
+    # The schedule also fires on forks; build nightly only in the main repo.
+    if: github.event_name != 'schedule' || github.repository == 'agrublev/freedcamp-script-runner'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -24,12 +30,12 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-musl,  os: ubuntu-latest,    name: fsr-linux-x64 }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, name: fsr-linux-arm64 }
-          - { target: x86_64-apple-darwin,        os: macos-latest,        name: fsr-macos-x64 }
+          - { target: x86_64-apple-darwin,        os: macos-latest,     name: fsr-macos-x64 }
           - { target: aarch64-apple-darwin,       os: macos-latest,     name: fsr-macos-arm64 }
           - { target: x86_64-pc-windows-msvc,     os: windows-latest,   name: fsr-windows-x64 }
           - { target: aarch64-pc-windows-msvc,    os: windows-latest,   name: fsr-windows-arm64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Check tag matches Cargo.toml
         if: startsWith(github.ref, 'refs/tags/v')
@@ -38,11 +44,12 @@ jobs:
           v=$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but Cargo.toml is $v (use scripts/release.sh)"; exit 1; }
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
 
@@ -51,8 +58,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
 
       - name: Test
-        if: matrix.target == 'x86_64-unknown-linux-musl' || matrix.target == 'aarch64-apple-darwin'
-        run: cargo test
+        if: matrix.target == 'x86_64-unknown-linux-musl' || matrix.target == 'aarch64-apple-darwin' || matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --locked
 
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
@@ -63,7 +70,7 @@ jobs:
         run: |
           mkdir -p dist/${{ matrix.name }}
           cp target/${{ matrix.target }}/release/fsr dist/${{ matrix.name }}/
-          cp Readme.md dist/${{ matrix.name }}/ 2>/dev/null || true
+          cp Readme.md LICENSE dist/${{ matrix.name }}/ 2>/dev/null || true
           tar -C dist -czf dist/${{ matrix.name }}.tar.gz ${{ matrix.name }}
           cd dist && shasum -a 256 ${{ matrix.name }}.tar.gz > ${{ matrix.name }}.tar.gz.sha256
 
@@ -73,12 +80,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/${{ matrix.name }} | Out-Null
           Copy-Item target/${{ matrix.target }}/release/fsr.exe dist/${{ matrix.name }}/
-          Copy-Item Readme.md dist/${{ matrix.name }}/ -ErrorAction SilentlyContinue
+          Copy-Item Readme.md, LICENSE dist/${{ matrix.name }}/ -ErrorAction SilentlyContinue
           Compress-Archive -Path dist/${{ matrix.name }}/* -DestinationPath dist/${{ matrix.name }}.zip
           $h = (Get-FileHash dist/${{ matrix.name }}.zip -Algorithm SHA256).Hash.ToLower()
           "$h  ${{ matrix.name }}.zip" | Out-File -Encoding ascii dist/${{ matrix.name }}.zip.sha256
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: |
@@ -90,12 +97,61 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create the release and upload its files
+      id-token: write       # sign the build attestation
+      attestations: write   # store it
+    env:
+      # Both are optional. Without them the release still publishes; the
+      # Homebrew tap and the npm package are then updated by hand.
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+
+      # `gh attestation verify <file> --repo agrublev/freedcamp-script-runner`
+      # proves a download was built by this workflow from this repository.
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+      - name: Release notes, installers and package manifests
+        run: |
+          sh scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > release-notes.md
+          cp install.sh install.ps1 dist/
+          sh scripts/packaging.sh "${GITHUB_REF_NAME#v}" dist dist
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
+          body_path: release-notes.md
           generate_release_notes: true
+
+      # With a HOMEBREW_TAP_TOKEN secret (a token that can push to
+      # agrublev/homebrew-tap), the formula is published as well.
+      - name: Update the Homebrew tap
+        if: env.TAP_TOKEN != ''
+        run: |
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/agrublev/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp dist/fsr.rb tap/Formula/fsr.rb
+          cd tap
+          git config user.name "fsr release"
+          git config user.email "release@fscr.one"
+          git add Formula/fsr.rb
+          git commit -m "fsr ${GITHUB_REF_NAME#v}" && git push
+
+      # With an NPM_TOKEN secret, the `fscr` npm package (a small launcher
+      # that downloads this release's binary) is published as well.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: env.NPM_CONFIG_TOKEN != ''
+      - name: Publish the npm launcher
+        if: env.NPM_CONFIG_TOKEN != ''
+        working-directory: npm
+        run: bun publish --access public

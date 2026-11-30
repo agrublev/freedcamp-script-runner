@@ -1,0 +1,33 @@
+{
+    "version": "@VERSION@",
+    "description": "Markdown task runner: write the task once, people and agents both run it",
+    "homepage": "https://fscr.one",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v@VERSION@/fsr-windows-x64.zip",
+            "hash": "@SHA_WINDOWS_X64@"
+        },
+        "arm64": {
+            "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v@VERSION@/fsr-windows-arm64.zip",
+            "hash": "@SHA_WINDOWS_ARM64@"
+        }
+    },
+    "bin": "fsr.exe",
+    "checkver": {
+        "github": "https://github.com/agrublev/freedcamp-script-runner"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v$version/fsr-windows-x64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v$version/fsr-windows-arm64.zip"
+            }
+        },
+        "hash": {
+            "url": "$url.sha256"
+        }
+    }
+}

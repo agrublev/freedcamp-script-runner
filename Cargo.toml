@@ -1,9 +1,63 @@
 [package]
-name = "fsr"
+# The crate is `fsr-cli` because `fsr` is taken on crates.io; the binary and
+# the library are still called `fsr`.
+name = "fsr-cli"
 version = "7.7.4"
-description = "Runs scripts documented in fscripts.md (Rust port)"
+description = "fsr: a Markdown task runner. Write the task once in fscripts.md; people and coding agents both run it."
 license = "MIT"
 edition = "2024"
+repository = "https://github.com/agrublev/freedcamp-script-runner"
+homepage = "https://fscr.one"
+documentation = "https://fscr.one/docs/"
+readme = "Readme.md"
+keywords = ["task-runner", "markdown", "cli", "scripts", "automation"]
+categories = ["command-line-utilities", "development-tools"]
+# Only what the crate needs to build and test itself.
+include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/Readme.md", "/LICENSE", "/CHANGELOG.md", "/fscripts.md", "/examples"]
+
+[lib]
+name = "fsr"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fsr"
+path = "src/main.rs"
+
+# `cargo binstall fsr-cli` downloads the release binary instead of compiling.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-linux-x64.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "fsr-linux-x64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-linux-x64.tar.gz"
+bin-dir = "fsr-linux-x64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-linux-arm64.tar.gz"
+bin-dir = "fsr-linux-arm64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-linux-arm64.tar.gz"
+bin-dir = "fsr-linux-arm64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-macos-x64.tar.gz"
+bin-dir = "fsr-macos-x64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-macos-arm64.tar.gz"
+bin-dir = "fsr-macos-arm64/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-windows-x64.zip"
+pkg-fmt = "zip"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/fsr-windows-arm64.zip"
+pkg-fmt = "zip"
+bin-dir = "{ bin }{ binary-ext }"
 
 [dependencies]
 aes = "0.8"

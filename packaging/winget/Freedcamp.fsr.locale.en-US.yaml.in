@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Freedcamp.fsr
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: Freedcamp
+PublisherUrl: https://freedcamp.com
+PackageName: fsr
+PackageUrl: https://fscr.one
+License: MIT
+LicenseUrl: https://github.com/agrublev/freedcamp-script-runner/blob/Development/LICENSE
+ShortDescription: Markdown task runner. Write the task once; people and agents both run it.
+Description: fsr runs the tasks in fscripts.md. A heading is the task, the text under it is the documentation, and the code block is what runs.
+Moniker: fsr
+Tags:
+  - cli
+  - markdown
+  - task-runner
+ReleaseNotesUrl: https://github.com/agrublev/freedcamp-script-runner/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
