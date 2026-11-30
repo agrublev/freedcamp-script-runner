@@ -46,8 +46,12 @@ const entries = () => {
         } catch { /* missing dir is fine */ }
     };
     for (const extra of (process.env.FSR_PLUGIN_DIRS || "").split(delimiter).filter(Boolean)) scan(extra, "local");
-    scan(join(cwd, ".fsr", "plugins"), "local");
-    scan(join(cwd, "node_modules"), "npm", "fscr-plugin-");
+    // The folder's own plugins load only once the user trusted them
+    // (fsr sets FSR_PROJECT_PLUGINS=0 until then).
+    if (process.env.FSR_PROJECT_PLUGINS !== "0") {
+        scan(join(cwd, ".fsr", "plugins"), "local");
+        scan(join(cwd, "node_modules"), "npm", "fscr-plugin-");
+    }
     return out;
 };
 

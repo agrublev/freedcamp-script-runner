@@ -41,8 +41,13 @@ fn notify_toggles_task_banners() {
     .unwrap();
     let (_, out) = fsr(d.path(), &["run", "ok"]);
     assert!(
-        out.contains("`✓ Task Started: ok") && out.contains("Task End: ok"),
+        out.contains("✓ Task Started: ok") && out.contains("Task End: ok"),
         "{out}"
+    );
+    assert!(!out.contains('`'), "no stray backtick: {out}");
+    assert!(
+        !out.contains('\x1b'),
+        "piped output has no colour codes: {out}"
     );
     let (_, out) = fsr(d.path(), &["notify", "--disable"]);
     assert!(out.contains("Notifications disabled"), "{out}");

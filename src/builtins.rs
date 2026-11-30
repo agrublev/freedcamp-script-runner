@@ -57,12 +57,15 @@ pub fn notifications_enabled(cache: &Cache) -> bool {
 /// The task-notifier hooks; enabled state is read once (like plugin init).
 pub struct Notifier {
     pub enabled: bool,
+    /// Coloured banners for a terminal; plain one-liners when piped.
+    pub fancy: bool,
 }
 
 impl Notifier {
     pub fn new(cache: &Cache) -> Self {
         Notifier {
             enabled: notifications_enabled(cache),
+            fancy: crate::ui::fancy(),
         }
     }
     pub fn render(name: &str, data: &Value) -> Option<String> {
@@ -71,13 +74,15 @@ impl Notifier {
             "pre-task" => Some(chalk(
                 BANNER_OPEN,
                 BANNER_CLOSE,
-                &format!("`✓ Task Started: {task}\n"),
+                &format!("✓ Task Started: {task}"),
             )),
             "post-task" => Some(chalk(
                 BANNER_OPEN,
                 BANNER_CLOSE,
                 &format!("\nTask End: {task}"),
             )),
+            // The runner already printed its own line for a failed task.
+            "task-error" if data["reported"] == true => None,
             "task-error" => Some(chalk(
                 "\x1b[38;2;240;15;0m\x1b[1m",
                 "\x1b[22m\x1b[39m",
@@ -89,13 +94,33 @@ impl Notifier {
             _ => None,
         }
     }
+    /// The same events without colours or blank banner lines.
+    pub fn render_plain(name: &str, data: &Value) -> Option<String> {
+        let task = data["taskName"].as_str().unwrap_or("");
+        match name {
+            "pre-task" => Some(format!("✓ Task Started: {task}")),
+            "post-task" => Some(format!("✓ Task End: {task}")),
+            "task-error" if data["reported"] == true => None,
+            "task-error" => Some(format!(
+                "✗ Task Error: {task}\n{}",
+                data["error"].as_str().unwrap_or("")
+            )),
+            _ => None,
+        }
+    }
 }
 
 impl Hooks for Notifier {
     fn fire(&self, name: &str, data: Value) {
-        if self.enabled
-            && let Some(s) = Self::render(name, &data)
-        {
+        if !self.enabled {
+            return;
+        }
+        let text = if self.fancy {
+            Self::render(name, &data)
+        } else {
+            Self::render_plain(name, &data)
+        };
+        if let Some(s) = text {
             println!("{s}");
         }
     }

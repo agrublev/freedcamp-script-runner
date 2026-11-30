@@ -10,13 +10,18 @@ pub fn normalize_env(v: &str) -> String {
 }
 
 /// Extract `--env X`, `--env=X`, `-e X`, `--prod`, `--dev` from args.
-/// Returns the profile (if any) and the remaining args.
+/// Returns the profile (if any) and the remaining args. Everything after a
+/// bare `--` belongs to the task and is left alone.
 pub fn get_env_arg(args: &[String]) -> (Option<String>, Vec<String>) {
     let mut env = None;
     let mut cleaned = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
+        if a == "--" {
+            cleaned.extend(args[i..].iter().cloned());
+            break;
+        }
         if a == "--prod" {
             env = Some("production".into());
         } else if a == "--dev" {
@@ -63,5 +68,17 @@ mod tests {
         assert_eq!(get_env_arg(&s(&["--prod"])).0, Some("production".into()));
         assert_eq!(get_env_arg(&s(&["--env", "--x"])), (None, s(&["--x"])));
         assert_eq!(get_env_arg(&s(&["a"])), (None, s(&["a"])));
+        assert_eq!(
+            get_env_arg(&s(&["run", "t", "--", "--prod", "-e", "x"])),
+            (None, s(&["run", "t", "--", "--prod", "-e", "x"])),
+            "arguments after -- belong to the task"
+        );
+        assert_eq!(
+            get_env_arg(&s(&["--dev", "run", "t", "--", "--env=x"])),
+            (
+                Some("development".into()),
+                s(&["run", "t", "--", "--env=x"])
+            )
+        );
     }
 }

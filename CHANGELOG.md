@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tasks now take arguments. `fsr run build --release extra` passes `--release extra` to the script as `$1`, `$2` and `$@` (JavaScript: `process.argv`, Python: `sys.argv`). Put them after `--` when they look like fsr's own flags: `fsr run build -- --watch`. The bare shorthand works too: `fsr build extra`.
+- Added task settings: lowercase `key: value` lines under a task heading.
+  - `args: target, tag=latest` names the arguments. The task gets them as `$target` and `$tag`, and `fsr run deploy` without a required one prints the usage.
+  - `requires: build, lint` runs those tasks first, each once.
+  - `dir: packages/web` runs the task in that folder.
+  - `env: NODE_ENV=test PORT=3000` sets variables for the task.
+  - `sources: src/**/*.rs` and `generates: target/release/app` skip the task when nothing changed since it last succeeded. `--force` runs it anyway.
+- Added `{{NAME}}` placeholders in scripts. They are filled from the task's arguments, its `env:` line, `.env` files and a new ` ```env ` block above the first heading of `fscripts.md`, which holds variables for every task. Unknown names are left as they are.
+- `.env` is now loaded for every task, and `.env.<profile>` on top of it with `--env <profile>`. Variables already set in your shell win. `FSR_NO_DOTENV=1` turns this off.
+- Added more script languages. The fence language picks the program: `bash`, `sh`, `zsh`, `fish`, `javascript`, `typescript`, `python`, `ruby`, `perl`, `php`, `lua`, `pwsh` and `cmd`. A block that starts with a `#!` line runs with that program, whatever the fence says.
+- Added `fsr run <task> --dry-run`, which prints the command, folder and environment of the task and of the tasks it requires, and runs nothing. Values from `.env` are not printed.
+- Added `fsr run <task> --watch`, which runs the task again whenever its `sources:` change (or any file in its folder when it has none).
+- Added `fsr list --json`: every task with its group, description, arguments, requirements and line number, for editors, agents and CI.
+- fsr now finds `fscripts.md` in a parent folder, so tasks run from any subfolder (it stops at the top of the git repository). A subfolder with its own `fscripts.md` uses that one, `fsr run packages/web/dev` runs a task of a nested file, and `fsr list --nested` lists them.
+- Added `fsr init`, which creates `fscripts.md`. It imports `package.json` scripts, a `justfile`, a `Makefile` or a `Taskfile.yml` when it finds one (`--from <file>` picks the file), and writes a two-task starter otherwise (`--starter` forces it).
+- Added a trust check for plugins. Plugins in `.fsr/plugins` and `node_modules/fscr-plugin-*` come with the repository, so fsr now loads them only after you trust the folder: answer the prompt on a terminal, run `fsr plugins trust`, pass `--allow-plugins` or set `FSR_ALLOW_PLUGINS=1` (for CI). fsr asks again when a plugin file changes. `fsr plugins status` and `fsr plugins untrust` show and remove the trust.
 - Added `fsr agents`: coding agents (Claude Code, Codex, Grok, Gemini, Cursor, Copilot…) now read `fscripts.md`, so you can ask them to "start the app", "run the tests" or "release" and they run the right task, following your team's rules.
   - `fsr agents install` adds an `# Agent Guide` section to `fscripts.md` (commit style, a branch per feature, pull-request rules, which task answers which request). It points `AGENTS.md` and `CLAUDE.md` at it (and `GEMINI.md` with `--gemini`).
   - Agents open with a quick summary of `fscripts.md`. Claude Code shows it the moment a session starts, through a SessionStart hook in `.claude/settings.json` (`--no-hook` to skip). Other agents put it at the top of their first reply.
@@ -18,6 +34,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bash` blocks now run in `bash`, and `bash`, `sh` and `zsh` blocks stop at the first failing line (`-e`), so a failed step fails the task. They used to run in `sh` and report only the last line's exit code. Add `noerrexit` after the fence language (` ```bash noerrexit `) to keep the old behaviour, or `pipefail` to also fail on a failed pipe (`FSR_PIPEFAIL=1` does that for every task). On Windows, shell blocks run in Git Bash when it is installed, and in `cmd` otherwise.
+- A code block in a language fsr can't run (for example ` ```json `) is now an error that lists the supported languages. It used to be fed to `sh`.
+- `NODE_ENV` and `FSR_ENV` are now set to `development` only when they are not already set. `NODE_ENV=production fsr run build` keeps `production`. `--env <profile>` still sets both.
+- Tasks no longer see `FSR_SECRET` unless their script calls `fsr encrypt`, `fsr decrypt` or names the variable. Plugins never see it.
+- JavaScript task files are now named `.fsr-task-<pid>-<id>.mjs`, and fsr removes the ones left behind by a run that was killed.
+- `fsr generate` now groups the imported scripts (Build, Test, Quality…) and writes a description for each, instead of repeating the command under "First category of scripts".
+- `fsr scripts` now runs the picked script with the project's own package manager (`npm run`, `yarn`, `pnpm` or `bun run`) instead of always using Yarn.
+- Task banners are plain text without colour codes when the output is piped or `NO_COLOR` is set.
 - `# Agent Guide` in `fscripts.md` is now reserved for agent rules: it is no longer a category and its `##` headings are not tasks.
 - `fsr agents` is now a built-in command; a task named `agents` still runs with `fsr run agents`.
 - The website now shows the macOS/Linux and Windows install commands instead of download buttons that linked to GitHub. The footer "Downloads" link is now "Install" and jumps to those commands.
@@ -28,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed multi-line scripts breaking when a later line contained `=`. Only a `KEY=value` prefix on the first line is read as an environment variable now.
+- Fixed the stray backtick before `✓ Task Started`, and a failed task printing its error twice.
+- Fixed Ctrl-C being reported as a task error. The task is now reported as interrupted, and fsr still exits with 130.
+- Fixed `run-p` output: every line now starts with `[task-name]`, not only the first.
+- Fixed error messages that left you without a next step. A missing `fscripts.md` now points to `fsr init`. An unknown task lists close matches and the available tasks. An unknown `--env` lists the profiles in the file. An empty `fscripts.md` says how to add a task. A task without a code block says where the block must go.
+- Fixed `fsr generate`, `fsr init` and other prompts failing with `IO error: not a terminal` when there is no terminal. The error now names `--yes`. `fsr generate` without a `package.json` points to `fsr init`, and `fsr toc-file` without a terminal says to use `fsr toc <file>`.
+- Fixed a task that exists in two `[env:…]` sections running the first one silently. fsr now warns and names `--env`.
+- `fsr list` now warns about tasks that are defined twice, have no group, have no code block or use a language fsr can't run.
+- A JavaScript error now shows the line number in `fscripts.md`, followed by a note that says so.
 - Fixed `fsr -v` so it prints the version again, as in the Node CLI; `-V` and `--version` still work.
 - Restored `fsr completion install` and `uninstall`, which add or remove fsr's completions in your shell config (`--shell` picks the shell, `--force` reinstalls), plus `status` and `generate`. `fsr completion <shell>` still prints that shell's script.
 - Fixed bare `fsr completion` and the `completion` item in the `fsr` menu failing; in a terminal they now offer to install completions for your shell (`fsr completion --yes` skips the prompt).

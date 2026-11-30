@@ -1,5 +1,6 @@
-//! Port of `lib/running/parseTask.js`.
-use crate::parse::Task;
+//! Port of `lib/running/parseTask.js`: split a task's script into its inline
+//! `KEY=value` prefix, the program and the rest.
+use crate::parse::{Task, is_ident};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Script {
@@ -20,13 +21,27 @@ fn set(env: &mut Vec<(String, String)>, k: &str, v: &str) {
     }
 }
 
+/// A leading `KEY=value` word fsr can set itself. Quotes, `$` and backticks
+/// need the shell, so those words stay in the script.
+fn inline_env(word: &str) -> Option<(&str, &str)> {
+    let (k, v) = word.split_once('=')?;
+    (is_ident(k) && !v.contains(['"', '\'', '$', '`', '(', '\\'])).then_some((k, v))
+}
+
+pub fn is_javascript(lang: Option<&str>) -> bool {
+    matches!(
+        lang.map(str::to_ascii_lowercase).as_deref(),
+        Some("javascript" | "js" | "node" | "mjs")
+    )
+}
+
 pub fn parse_task(t: &Task) -> Script {
     let mut env = Vec::new();
     if let Some(p) = &t.env {
         set(&mut env, "NODE_ENV", p);
         set(&mut env, "FSR_ENV", p);
     }
-    if t.lang.as_deref() == Some("javascript") {
+    if is_javascript(t.lang.as_deref()) {
         return Script {
             lang: t.lang.clone(),
             env,
@@ -34,24 +49,36 @@ pub fn parse_task(t: &Task) -> Script {
             full: t.script.clone(),
         };
     }
-    let mut tokens: Vec<&str> = t.script.split(' ').collect();
+    // Only the first line can carry a `KEY=value` prefix: a later `X=1` line
+    // is the script's own business.
+    let (first, rest) = match t.script.split_once('\n') {
+        Some((f, r)) => (f, Some(r)),
+        None => (t.script.as_str(), None),
+    };
+    let mut words: Vec<&str> = first.split(' ').collect();
     let mut i = 0;
-    while i < tokens.len() && tokens[i].contains('=') {
-        let (k, v) = tokens[i].split_once('=').unwrap();
+    while i < words.len()
+        && let Some((k, v)) = inline_env(words[i])
+    {
         set(&mut env, k, v);
         i += 1;
     }
-    tokens.drain(..i);
-    let kind = if tokens.is_empty() {
+    words.drain(..i);
+    let kind = if words.is_empty() {
         String::new()
     } else {
-        tokens.remove(0).to_string()
+        words.remove(0).to_string()
     };
+    let mut full = words.join(" ");
+    if let Some(r) = rest {
+        full.push('\n');
+        full.push_str(r);
+    }
     Script {
         lang: t.lang.clone(),
         env,
         kind,
-        full: tokens.join(" "),
+        full,
     }
 }
 
@@ -87,5 +114,29 @@ mod tests {
         let s = parse_task(&task("console.log(1 + 1)", "javascript", None));
         assert_eq!(s.kind, "node");
         assert_eq!(s.full, "console.log(1 + 1)");
+    }
+    #[test]
+    fn only_the_first_line_carries_env() {
+        let s = parse_task(&task("pwd\nX=1\necho hi", "bash", None));
+        assert!(s.env.is_empty(), "{:?}", s.env);
+        assert_eq!(
+            (s.kind.as_str(), s.full.as_str()),
+            ("pwd", "\nX=1\necho hi")
+        );
+        let s = parse_task(&task("X=1 echo a\nY=2 echo b", "bash", None));
+        assert_eq!(s.env, vec![("X".into(), "1".into())]);
+        assert_eq!(
+            (s.kind.as_str(), s.full.as_str()),
+            ("echo", "a\nY=2 echo b")
+        );
+    }
+    #[test]
+    fn quoted_values_stay_with_the_shell() {
+        let s = parse_task(&task("MSG=\"hello world\" echo $MSG", "bash", None));
+        assert!(s.env.is_empty());
+        assert_eq!(s.kind, "MSG=\"hello");
+        let s = parse_task(&task("a=b=c --x=1 run", "bash", None));
+        assert_eq!(s.env, vec![("a".into(), "b=c".into())]);
+        assert_eq!(s.kind, "--x=1");
     }
 }

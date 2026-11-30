@@ -10,15 +10,23 @@ pub mod doctor;
 pub mod encryption;
 pub mod env;
 pub mod fsutil;
+pub mod glob;
 pub mod hash;
+pub mod import;
+pub mod interp;
 pub mod parse;
 pub mod picker;
 pub mod plugins;
+pub mod prepare;
+pub mod project;
 pub mod release;
 pub mod runner;
 pub mod selfupdate;
 pub mod task;
 pub mod toc;
 pub mod ui;
+pub mod uptodate;
+pub mod vars;
+pub mod watch;
 
 // User plugins stay JavaScript and run in `src/plugins/host.mjs` (see `plugins`).

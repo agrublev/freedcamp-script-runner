@@ -183,34 +183,42 @@ pub fn package_scripts(root: &Path) -> Result<Vec<(String, String)>> {
         .unwrap_or_default())
 }
 
-/// fscripts.md content generated from package.json scripts (generateFScripts.js).
+/// fscripts.md content generated from package.json scripts: grouped by what
+/// they do, each with a description (see `crate::import::package`).
 pub fn generate_fscripts(scripts: &[(String, String)]) -> String {
-    let mut md = String::from(
-        "# First category of scripts\n\nWelcome to your new amazing fscripts.md file. It replaces the headaches of npm scripts! But so much more.\n",
-    );
-    for (name, cmd) in scripts {
-        md.push_str(&format!("\n## {name}\n\n{cmd}\n\n```bash\n{cmd}\n```\n\n"));
-    }
-    md
+    crate::import::render(&crate::import::package::from_scripts(scripts))
 }
 
 pub fn cmd_generate(root: &Path, yes: bool) -> Result<()> {
     let target = root.join("fscripts.md");
+    if !root.join("package.json").exists() {
+        anyhow::bail!(
+            "`fsr generate` imports package.json scripts, and there is no package.json in {}.\n  Run `fsr init` instead: it writes a starter fscripts.md, or imports a justfile, a Makefile or a Taskfile.",
+            root.display()
+        );
+    }
+    let scripts = package_scripts(root)?;
+    if scripts.is_empty() {
+        anyhow::bail!(
+            "package.json has no scripts to import. Run `fsr init` for a starter fscripts.md."
+        );
+    }
     if target.exists()
         && !yes
-        && !dialoguer::Confirm::new()
-            .with_prompt("fscripts.md already exists. Do you want to overwrite it?")
-            .default(false)
-            .interact()?
+        && !crate::ui::confirm(
+            "fscripts.md already exists. Do you want to overwrite it?",
+            false,
+            "pass --yes (-y) to overwrite it",
+        )?
     {
         eprintln!("Generation cancelled.");
         return Ok(());
     }
-    fsutil::write_atomic(
-        &target,
-        generate_fscripts(&package_scripts(root)?).as_bytes(),
-    )?;
-    eprintln!("fscripts.md generated successfully!");
+    fsutil::write_atomic(&target, generate_fscripts(&scripts).as_bytes())?;
+    eprintln!(
+        "fscripts.md generated with {} task(s) from package.json. Edit the descriptions, then run `fsr`.",
+        scripts.len()
+    );
     Ok(())
 }
 
@@ -225,11 +233,27 @@ mod tests {
         assert_eq!(qs_escape(&slugify("⚡ fsr", 0)), "%E2%9A%A1-fsr");
     }
     #[test]
-    fn generate_matches_js_template() {
+    fn generate_describes_and_groups_scripts() {
         let md = generate_fscripts(&[("build".into(), "tsc".into())]);
-        assert!(md.ends_with("\n## build\n\ntsc\n\n```bash\ntsc\n```\n\n"));
+        assert_eq!(
+            md,
+            "# Build\n\n## build\n\nBuilds the project. Runs `tsc`.\n\n```bash\ntsc\n```\n"
+        );
         let p = crate::parse::parse(&md);
         assert_eq!(p.all_tasks[0].script, "tsc");
-        assert_eq!(p.all_tasks[0].description, "tsc");
+        assert_eq!(p.categories[0].name, "Build");
+    }
+    #[test]
+    fn generate_without_package_json_points_to_init() {
+        let d = tempfile::tempdir().unwrap();
+        let e = cmd_generate(d.path(), true).unwrap_err().to_string();
+        assert!(
+            e.contains("no package.json") && e.contains("fsr init"),
+            "{e}"
+        );
+        std::fs::write(d.path().join("package.json"), "{}").unwrap();
+        let e = cmd_generate(d.path(), true).unwrap_err().to_string();
+        assert!(e.contains("no scripts to import"), "{e}");
+        assert!(!d.path().join("fscripts.md").exists());
     }
 }

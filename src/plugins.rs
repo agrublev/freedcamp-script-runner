@@ -4,6 +4,12 @@
 //! `node_modules/fscr-plugin-*/index.js` and extra roots in `FSR_PLUGIN_DIRS`.
 //! Storage is the same `<cwd>/.fscr/<plugin>/storage.json`.
 //! Node is only started when at least one plugin directory exists.
+//!
+//! Plugins that come with a folder (`.fsr/plugins`, `node_modules`) are code
+//! from whoever wrote the repository, so they load only after the user trusts
+//! that folder (`fsr plugins trust`, the prompt on a terminal,
+//! `--allow-plugins` or `FSR_ALLOW_PLUGINS=1`). Trust is tied to a hash of the
+//! plugin files: when they change, fsr asks again.
 
 use crate::runner::Hooks;
 use anyhow::{Context, Result, bail};
@@ -42,13 +48,197 @@ pub struct Listing {
     pub commands: Vec<CommandInfo>,
 }
 
+/// Set once by [`gate`]: may this run load the folder's own plugins?
+static PROJECT_PLUGINS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn project_plugins_allowed() -> bool {
+    PROJECT_PLUGINS.get().copied().unwrap_or(false)
+}
+
+/// Plugin roots that belong to the folder (as opposed to `FSR_PLUGIN_DIRS`,
+/// which the user set).
+fn project_roots(cwd: &Path) -> Vec<(PathBuf, Option<&'static str>)> {
+    vec![
+        (cwd.join(".fsr").join("plugins"), None),
+        (cwd.join("node_modules"), Some("fscr-plugin-")),
+    ]
+}
+
 fn roots(cwd: &Path) -> Vec<(PathBuf, Option<&'static str>)> {
     let mut v: Vec<(PathBuf, Option<&'static str>)> = std::env::var_os("FSR_PLUGIN_DIRS")
         .map(|s| std::env::split_paths(&s).map(|p| (p, None)).collect())
         .unwrap_or_default();
-    v.push((cwd.join(".fsr").join("plugins"), None));
-    v.push((cwd.join("node_modules"), Some("fscr-plugin-")));
+    if project_plugins_allowed() {
+        v.extend(project_roots(cwd));
+    }
     v
+}
+
+/// Folders of the plugins that come with `cwd`.
+pub fn project_plugin_dirs(cwd: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for (root, prefix) in project_roots(cwd) {
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in rd.filter_map(|e| e.ok()) {
+            let n = e.file_name().to_string_lossy().to_string();
+            if prefix.is_none_or(|p| n.starts_with(p)) && e.path().join("index.js").is_file() {
+                out.push(e.path());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Hash of every file of the folder's plugins; `None` when it has none.
+pub fn fingerprint(cwd: &Path) -> Option<String> {
+    let dirs = project_plugin_dirs(cwd);
+    if dirs.is_empty() {
+        return None;
+    }
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for dir in dirs {
+        let mut files: Vec<PathBuf> = walkdir::WalkDir::new(&dir)
+            .max_depth(6)
+            .into_iter()
+            .filter_entry(|e| e.file_name() != "node_modules")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.into_path())
+            .collect();
+        files.sort();
+        for f in files {
+            h.update(
+                f.strip_prefix(cwd)
+                    .unwrap_or(&f)
+                    .to_string_lossy()
+                    .as_bytes(),
+            );
+            h.update([0]);
+            h.update(std::fs::read(&f).unwrap_or_default());
+            h.update([0]);
+        }
+    }
+    Some(hex::encode(h.finalize()))
+}
+
+fn trust_store() -> PathBuf {
+    crate::cache::default_dir().join("trusted-plugins.json")
+}
+
+fn trust_key(cwd: &Path) -> String {
+    std::fs::canonicalize(cwd)
+        .unwrap_or_else(|_| cwd.to_path_buf())
+        .to_string_lossy()
+        .to_string()
+}
+
+/// True when the user trusted exactly these plugin files in this folder.
+pub fn is_trusted(cwd: &Path) -> bool {
+    let Some(fp) = fingerprint(cwd) else {
+        return true;
+    };
+    crate::fsutil::read_json(&trust_store()).is_ok_and(|s| s[trust_key(cwd)] == fp.as_str())
+}
+
+fn set_trust(cwd: &Path, trusted: bool) -> Result<()> {
+    let path = trust_store();
+    let mut all = crate::fsutil::read_json(&path).unwrap_or_else(|_| json!({}));
+    if !all.is_object() {
+        all = json!({});
+    }
+    let key = trust_key(cwd);
+    match (trusted, fingerprint(cwd)) {
+        (true, Some(fp)) => all[key] = fp.into(),
+        _ => {
+            all.as_object_mut().unwrap().remove(&key);
+        }
+    }
+    crate::fsutil::write_json(&path, &all)
+}
+
+fn names(dirs: &[PathBuf], cwd: &Path) -> String {
+    dirs.iter()
+        .map(|d| d.strip_prefix(cwd).unwrap_or(d).display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Decide, once per run, whether the folder's plugins may load. `allow` is
+/// `--allow-plugins`; `can_ask` is true on a terminal.
+pub fn gate(cwd: &Path, allow: bool, can_ask: bool) -> bool {
+    *PROJECT_PLUGINS.get_or_init(|| {
+        let dirs = project_plugin_dirs(cwd);
+        if dirs.is_empty() {
+            return true;
+        }
+        let env = std::env::var_os("FSR_ALLOW_PLUGINS").is_some_and(|v| !v.is_empty() && v != "0");
+        if allow || env || is_trusted(cwd) {
+            return true;
+        }
+        let list = names(&dirs, cwd);
+        if can_ask && crate::ui::can_prompt() {
+            eprintln!(
+                "This folder has {} plugin(s) that run JavaScript on your machine with your permissions:\n  {list}",
+                dirs.len()
+            );
+            let yes = dialoguer::Confirm::new()
+                .with_prompt("Trust and load them? (fsr asks again if they change)")
+                .default(false)
+                .interact()
+                .unwrap_or(false);
+            if yes {
+                if let Err(e) = set_trust(cwd, true) {
+                    eprintln!("[fsr] couldn't save the trust setting: {e:#}");
+                }
+                return true;
+            }
+        }
+        eprintln!(
+            "[fsr] {} plugin(s) not loaded ({list}): this folder's plugins are not trusted yet. Read them, then run `fsr plugins trust` (or pass --allow-plugins, or set FSR_ALLOW_PLUGINS=1).",
+            dirs.len()
+        );
+        false
+    })
+}
+
+/// `fsr plugins trust | untrust | status`.
+pub fn cmd_trust(cwd: &Path, action: &str) -> Result<i32> {
+    let dirs = project_plugin_dirs(cwd);
+    let list = names(&dirs, cwd);
+    match action {
+        "trust" => {
+            if dirs.is_empty() {
+                println!("No plugins in this folder: nothing to trust.");
+                return Ok(0);
+            }
+            set_trust(cwd, true)?;
+            println!(
+                "Trusted {} plugin(s): {list}. fsr asks again if their files change.",
+                dirs.len()
+            );
+        }
+        "untrust" => {
+            set_trust(cwd, false)?;
+            println!("This folder's plugins will not load until you trust them again.");
+        }
+        "status" => {
+            if dirs.is_empty() {
+                println!("No plugins in this folder.");
+            } else if is_trusted(cwd) {
+                println!("Trusted: {list}");
+            } else {
+                println!(
+                    "Not trusted (not loaded): {list}\nRun `fsr plugins trust` after reading them."
+                );
+            }
+        }
+        other => bail!("unknown action '{other}' (trust, untrust, status)"),
+    }
+    Ok(0)
 }
 
 /// True if any plugin entry (`<root>/<dir>/index.js`) exists — no Node needed.
@@ -80,6 +270,12 @@ fn node(cwd: &Path, args: &[&str]) -> Result<Command> {
     c.arg(host_path()?)
         .args(args)
         .current_dir(cwd)
+        // The password for `fsr encrypt` is none of a plugin's business.
+        .env_remove("FSR_SECRET")
+        .env(
+            "FSR_PROJECT_PLUGINS",
+            if project_plugins_allowed() { "1" } else { "0" },
+        )
         .env("FSR_VERSION", env!("CARGO_PKG_VERSION"));
     Ok(c)
 }
@@ -378,5 +574,25 @@ mod tests {
         std::fs::create_dir_all(d.path().join("node_modules/other")).unwrap();
         std::fs::write(d.path().join("node_modules/other/index.js"), "").unwrap();
         assert!(!has_plugins(d.path()), "only fscr-plugin-* packages count");
+    }
+    #[test]
+    fn fingerprint_follows_the_plugin_files() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(fingerprint(d.path()).is_none());
+        assert!(is_trusted(d.path()), "nothing to trust");
+        let dir = d.path().join(".fsr/plugins/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.js"), "export default {}").unwrap();
+        let one = fingerprint(d.path()).unwrap();
+        assert_eq!(project_plugin_dirs(d.path()), std::slice::from_ref(&dir));
+        std::fs::write(dir.join("helper.js"), "x").unwrap();
+        let two = fingerprint(d.path()).unwrap();
+        assert_ne!(one, two, "any file of the plugin counts");
+        std::fs::write(dir.join("index.js"), "export default {evil: 1}").unwrap();
+        assert_ne!(two, fingerprint(d.path()).unwrap());
+        assert!(
+            !has_plugins(d.path()),
+            "a folder's plugins don't count until the gate allows them"
+        );
     }
 }

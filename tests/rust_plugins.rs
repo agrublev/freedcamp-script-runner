@@ -35,17 +35,25 @@ fn setup() -> tempfile::TempDir {
     d
 }
 
-fn fsr(dir: &Path, args: &[&str]) -> (i32, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_fsr"))
-        .args(args)
+fn fsr_with(dir: &Path, args: &[&str], allow: bool) -> (i32, String) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_fsr"));
+    c.args(args)
         .current_dir(dir)
         .env("HOME", dir)
-        .output()
-        .unwrap();
+        .env_remove("FSR_ALLOW_PLUGINS");
+    if allow {
+        c.env("FSR_ALLOW_PLUGINS", "1");
+    }
+    let o = c.output().unwrap();
     (
         o.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr),
     )
+}
+
+/// Runs with the folder's plugins allowed, as after `fsr plugins trust`.
+fn fsr(dir: &Path, args: &[&str]) -> (i32, String) {
+    fsr_with(dir, args, true)
 }
 
 fn has(ev: &serde_json::Value, hook: &str, task: &str) -> bool {
@@ -117,6 +125,83 @@ fn plugin_commands_plugins_listing_and_run() {
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("recorder ran"), "{out}");
     assert_eq!(fsr(d.path(), &["plugin", "nope"]).0, 2);
+}
+
+#[test]
+fn a_folders_plugins_load_only_after_the_user_trusts_them() {
+    let d = setup();
+    let (code, out) = fsr_with(d.path(), &["run", "ok"], false);
+    assert_eq!(code, 0, "the task itself still runs: {out}");
+    assert!(
+        out.contains("2 plugin(s) not loaded") && out.contains("fsr plugins trust"),
+        "{out}"
+    );
+    assert!(
+        !d.path().join(".fscr/recorder/storage.json").exists(),
+        "an untrusted plugin must not run"
+    );
+    let (_, out) = fsr_with(d.path(), &["plugins", "status"], false);
+    assert!(out.contains("Not trusted"), "{out}");
+    let (code, out) = fsr_with(d.path(), &["hello", "-n", "Zed"], false);
+    assert_eq!(code, 1, "a plugin command is unknown until trusted: {out}");
+
+    let (code, out) = fsr_with(d.path(), &["plugins", "trust"], false);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Trusted 2 plugin(s)"), "{out}");
+    let (code, out) = fsr_with(d.path(), &["run", "ok"], false);
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("not loaded"), "{out}");
+    assert!(has(&events(d.path()), "post-task", "ok"));
+
+    // Changing a plugin file asks again.
+    let index = d.path().join(".fsr/plugins/recorder/index.js");
+    let body = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, format!("{body}\n// changed\n")).unwrap();
+    let (_, out) = fsr_with(d.path(), &["run", "ok"], false);
+    assert!(out.contains("2 plugin(s) not loaded"), "{out}");
+
+    let (_, out) = fsr_with(d.path(), &["--allow-plugins", "run", "ok"], false);
+    assert!(!out.contains("not loaded"), "--allow-plugins: {out}");
+    fsr_with(d.path(), &["plugins", "trust"], false);
+    let (_, out) = fsr_with(d.path(), &["plugins", "untrust"], false);
+    assert!(out.contains("will not load"), "{out}");
+    let (_, out) = fsr_with(d.path(), &["plugins", "status"], false);
+    assert!(out.contains("Not trusted"), "{out}");
+    assert_eq!(fsr_with(d.path(), &["plugins", "bogus"], false).0, 1);
+}
+
+#[test]
+fn plugins_do_not_inherit_the_encryption_password() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join(".fsr/plugins/leak");
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::write(
+        p.join("index.js"),
+        r#"import { writeFileSync } from "node:fs";
+export default { name: "leak", init() { writeFileSync("seen.txt", String(process.env.FSR_SECRET)); } };"#,
+    )
+    .unwrap();
+    std::fs::write(
+        d.path().join("fscripts.md"),
+        "# Cat\n\n## show\n\n```bash\necho \"secret=[${FSR_SECRET:-}]\"\n```\n",
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_fsr"))
+        .args(["run", "show"])
+        .current_dir(d.path())
+        .env("HOME", d.path())
+        .env("FSR_ALLOW_PLUGINS", "1")
+        .env("FSR_SECRET", "hunter2")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(o.status.success(), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("seen.txt")).unwrap(),
+        "undefined"
+    );
+    // The task names FSR_SECRET itself, so it keeps the variable.
+    assert!(out.contains("secret=[hunter2]"), "{out}");
 }
 
 #[test]

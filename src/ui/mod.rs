@@ -167,6 +167,31 @@ fn event_loop<P: Picker>(
     }
 }
 
+/// True when output goes to a terminal that wants colours: banners and
+/// ANSI styling are for people, not for pipes, CI logs or `NO_COLOR`.
+pub fn fancy() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
+/// True when fsr can ask a question (stdin and stderr are a terminal).
+pub fn can_prompt() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+/// Ask a yes/no question. Without a terminal this is an error that names the
+/// way out, instead of dialoguer's bare "not a terminal".
+pub fn confirm(prompt: &str, default: bool, hint: &str) -> anyhow::Result<bool> {
+    if !can_prompt() {
+        anyhow::bail!("{prompt} fsr can't ask without a terminal: {hint}");
+    }
+    Ok(dialoguer::Confirm::new()
+        .with_prompt(prompt)
+        .default(default)
+        .interact()?)
+}
+
 /// `fsrLog.log` from lib/utils/console.js: gray `HH:MM:SS [LOG] msg`.
 pub fn log(msg: &str) {
     println!(
