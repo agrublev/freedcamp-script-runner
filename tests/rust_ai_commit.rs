@@ -68,12 +68,19 @@ fn mock(
 }
 
 fn fsr(dir: &Path, env: &[(&str, &str)]) -> (i32, String) {
+    fsr_args(dir, &["commit", "--yes"], env)
+}
+
+fn fsr_args(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_fsr"));
-    c.args(["commit", "--yes"])
+    c.args(args)
         .current_dir(dir)
         .env("HOME", dir)
         .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("ANTHROPIC_BASE_URL");
+        .env_remove("ANTHROPIC_BASE_URL")
+        .env_remove("ANTHROPIC_MODEL")
+        .env_remove("FSR_COMMIT_MODEL")
+        .env_remove("FSR_ALLOW_INSECURE_BASE_URL");
     c.env("GIT_AUTHOR_NAME", "t")
         .env("GIT_AUTHOR_EMAIL", "t@t")
         .env("GIT_COMMITTER_NAME", "t")
@@ -177,4 +184,83 @@ fn no_key_falls_back_to_manual_message() {
         "chore: manual\ninit\n"
     );
     assert!(git(d.path(), &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn secret_looking_files_are_named_but_their_contents_stay_local() {
+    let d = repo();
+    std::fs::write(d.path().join(".env"), "API_TOKEN=do-not-leak-me\n").unwrap();
+    std::fs::write(d.path().join("deploy.pem"), "PRIVATE-KEY-MATERIAL\n").unwrap();
+    let (url, h) = mock(
+        serde_json::json!({"content": [{"type": "tool_use", "name": "propose_commits", "input": {"commits": [
+            {"message": "chore: everything", "files": ["a.rs", "b.txt", ".env", "deploy.pem"], "changelog": null}
+        ]}}]}),
+        200,
+    );
+    let (code, out) = fsr(
+        d.path(),
+        &[
+            ("ANTHROPIC_API_KEY", "sk-test"),
+            ("ANTHROPIC_BASE_URL", &url),
+            ("FSR_COMMIT_MODEL", "claude-test-model"),
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    let (_, body) = h.join().unwrap();
+    assert!(
+        !body.contains("do-not-leak-me") && !body.contains("PRIVATE-KEY-MATERIAL"),
+        "secret contents were sent: {body}"
+    );
+    let req: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(req["model"], "claude-test-model");
+    let prompt = req["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        prompt.contains(".env") && prompt.contains("println!"),
+        "the name and the other diffs are still sent: {prompt}"
+    );
+    assert!(
+        out.contains("fsr sends this to 127.0.0.1 (model claude-test-model)")
+            && out.contains("not sent (looks like a secret): the contents of .env")
+            && out.contains("the contents of deploy.pem"),
+        "{out}"
+    );
+}
+
+#[test]
+fn plain_http_to_another_host_is_refused_before_anything_is_sent() {
+    let d = repo();
+    let (code, out) = fsr(
+        d.path(),
+        &[
+            ("ANTHROPIC_API_KEY", "sk-test"),
+            ("ANTHROPIC_BASE_URL", "http://example.invalid"),
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("must be https"), "{out}");
+    assert_eq!(git(d.path(), &["log", "--format=%s"]), "init\n");
+}
+
+#[test]
+fn without_a_terminal_or_yes_nothing_is_sent() {
+    let d = repo();
+    // Only tracked changes, so the untracked-file picker is not needed.
+    std::fs::remove_file(d.path().join("b.txt")).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let (code, out) = fsr_args(
+        d.path(),
+        &["commit"],
+        &[
+            ("HOME", home.path().to_str().unwrap()),
+            ("ANTHROPIC_API_KEY", "sk-test"),
+            // Nothing listens here: reaching it would fail differently.
+            ("ANTHROPIC_BASE_URL", "http://127.0.0.1:9"),
+        ],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("Send it to 127.0.0.1?") && out.contains("--yes"),
+        "{out}"
+    );
+    assert_eq!(git(d.path(), &["log", "--format=%s"]), "init\n");
 }

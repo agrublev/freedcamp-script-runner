@@ -4,13 +4,19 @@
 //! `chore: update CHANGELOG.md` commit. Uses the same env vars as the
 //! `@anthropic-ai/sdk` client: `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL`.
 //! Without a key it falls back to a manual one-message commit.
+//!
+//! The diff leaves the machine, so before anything is sent fsr says where it
+//! goes and how much, leaves out files that look like secrets, refuses plain
+//! http to anything but this machine, and asks (unless `--yes`).
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
 
+/// Default model; `FSR_COMMIT_MODEL` (or `ANTHROPIC_MODEL`) overrides it.
 pub const MODEL: &str = "claude-opus-4-5";
+const DEFAULT_BASE: &str = "https://api.anthropic.com";
 pub const MAX_DIFF: usize = 60_000;
 const API_VERSION: &str = "2023-06-01";
 
@@ -104,9 +110,101 @@ pub fn api_key() -> Option<String> {
         .filter(|k| !k.is_empty())
 }
 
+/// The model to ask: `FSR_COMMIT_MODEL`, else `ANTHROPIC_MODEL`, else [`MODEL`].
+pub fn model() -> String {
+    ["FSR_COMMIT_MODEL", "ANTHROPIC_MODEL"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .map(|v| v.trim().to_string())
+        .find(|v| !v.is_empty())
+        .unwrap_or_else(|| MODEL.into())
+}
+
+/// Host part of a base URL (`https://api.example.com:8443/x` → `api.example.com`).
+pub fn host_of(base: &str) -> String {
+    let rest = base.split_once("://").map_or(base, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
+        None => host.split(':').next().unwrap_or("").to_string(),
+    }
+}
+
+/// Check where the API key and the diff would go. https is required; plain
+/// http is allowed only to this machine (a local proxy or a test server),
+/// or with `FSR_ALLOW_INSECURE_BASE_URL=1`.
+pub fn check_base_url(base: &str) -> Result<()> {
+    if base.starts_with("https://") {
+        return Ok(());
+    }
+    let host = host_of(base);
+    let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
+    if base.starts_with("http://") && local {
+        return Ok(());
+    }
+    if base.starts_with("http://")
+        && std::env::var_os("FSR_ALLOW_INSECURE_BASE_URL")
+            .is_some_and(|v| !v.is_empty() && v != "0")
+    {
+        eprintln!(
+            "\x1b[33mwarning:\x1b[0m ANTHROPIC_BASE_URL is plain http: your API key and diff travel unencrypted to {host}"
+        );
+        return Ok(());
+    }
+    bail!(
+        "ANTHROPIC_BASE_URL is {base}: fsr sends your API key and your diff there, so it must be https (http is accepted for localhost, or with FSR_ALLOW_INSECURE_BASE_URL=1)"
+    )
+}
+
+/// The API base URL after [`check_base_url`].
+pub fn base_url() -> Result<String> {
+    let base = std::env::var("ANTHROPIC_BASE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_BASE.into());
+    check_base_url(&base)?;
+    Ok(base)
+}
+
+/// True for paths whose contents should never leave the machine: env files,
+/// keys, credential stores. Their names are still sent (so they land in a
+/// commit); their diff is not.
+pub fn looks_secret(path: &str) -> bool {
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase();
+    let template = [".example", ".sample", ".template", ".dist", ".defaults"]
+        .iter()
+        .any(|s| name.ends_with(s));
+    if template {
+        return false;
+    }
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    name == ".env"
+        || name.starts_with(".env.")
+        || name.ends_with(".env")
+        || matches!(
+            ext,
+            "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "kdbx" | "tfvars" | "tfstate"
+        )
+        || (name.starts_with("id_") && !name.ends_with(".pub"))
+        || matches!(
+            name.as_str(),
+            ".npmrc" | ".netrc" | ".pypirc" | ".htpasswd" | "credentials" | "credentials.json"
+        )
+        || name.starts_with("secrets.")
+        || name.starts_with("secret.")
+        || name.ends_with(".secret")
+        || name.starts_with("service-account")
+}
+
 fn request_body(status_short: &str, diff: &str) -> Value {
     json!({
-        "model": MODEL,
+        "model": model(),
         "max_tokens": 4096,
         "tools": [{
             "name": "propose_commits",
@@ -140,11 +238,7 @@ Git diff:
 
 /// analyzeWithClaude.
 pub fn analyze(key: &str, status_short: &str, diff: &str) -> Result<Vec<Proposal>> {
-    let base = std::env::var("ANTHROPIC_BASE_URL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "https://api.anthropic.com".into());
-    let url = format!("{}/v1/messages", base.trim_end_matches('/'));
+    let url = format!("{}/v1/messages", base_url()?);
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
         .build()?;
@@ -256,12 +350,20 @@ pub fn cmd_commit(cwd: &Path, yes: bool) -> Result<()> {
         log("\x1b[33mANTHROPIC_API_KEY is not set — falling back to a manual commit.\x1b[39m");
         return manual(cwd, &files, yes);
     };
-    log(&format!(
-        "\x1b[36mAnalyzing {} changed file(s) with Claude...\x1b[39m",
-        files.len()
-    ));
-    let staged = git(cwd, &["diff", "--cached"])?;
-    let unstaged = git(cwd, &["diff"])?;
+    let base = base_url()?;
+    let host = host_of(&base);
+    // The diff of anything that looks like a secret stays here.
+    let secret: Vec<&String> = files.iter().filter(|f| looks_secret(f)).collect();
+    let mut staged_args = vec!["diff", "--cached", "--", "."];
+    let mut unstaged_args = vec!["diff", "--", "."];
+    let excludes: Vec<String> = secret
+        .iter()
+        .map(|f| format!(":(exclude,literal){f}"))
+        .collect();
+    staged_args.extend(excludes.iter().map(String::as_str));
+    unstaged_args.extend(excludes.iter().map(String::as_str));
+    let staged = git(cwd, &staged_args)?;
+    let unstaged = git(cwd, &unstaged_args)?;
     let short = git(cwd, &["status", "--short"])?;
     let mut diff = [staged, unstaged]
         .into_iter()
@@ -271,10 +373,44 @@ pub fn cmd_commit(cwd: &Path, yes: bool) -> Result<()> {
     if diff.is_empty() {
         diff = "(no textual diff: binary or untracked files only)".into();
     }
-    if diff.chars().count() > MAX_DIFF {
+    let full = diff.chars().count();
+    if full > MAX_DIFF {
         diff = diff.chars().take(MAX_DIFF).collect::<String>()
             + &format!("\n\n[diff truncated at {MAX_DIFF} chars]");
     }
+    log(&format!(
+        "\x1b[36mTo propose commits, fsr sends this to {host} (model {}):\x1b[39m",
+        model()
+    ));
+    log(&format!("  the names of {} changed file(s)", files.len()));
+    log(&format!(
+        "  their diff: {} characters{}",
+        full.min(MAX_DIFF),
+        if full > MAX_DIFF {
+            format!(" (the first {MAX_DIFF} of {full})")
+        } else {
+            String::new()
+        }
+    ));
+    for f in &secret {
+        log(&format!(
+            "\x1b[33m  not sent (looks like a secret): the contents of {f}\x1b[39m"
+        ));
+    }
+    if !yes
+        && !crate::ui::confirm(
+            &format!("Send it to {host}?"),
+            true,
+            "pass --yes (-y) to send without asking, or unset ANTHROPIC_API_KEY to write the message yourself",
+        )?
+    {
+        log("\x1b[33mNothing was sent. Write the commit message yourself:\x1b[39m");
+        return manual(cwd, &files, yes);
+    }
+    log(&format!(
+        "\x1b[36mAnalyzing {} changed file(s) with Claude...\x1b[39m",
+        files.len()
+    ));
     let proposals = match analyze(&key, &short, &diff) {
         Ok(p) => p,
         Err(e) => {
@@ -391,6 +527,51 @@ mod tests {
         let s = parse_status(" M a.rs\0?? new.txt\0R  b.rs\0old.rs\0D  gone\0");
         assert_eq!(s.untracked, vec!["new.txt"]);
         assert_eq!(s.changed, vec!["a.rs", "b.rs", "gone"]);
+    }
+    #[test]
+    fn secret_looking_paths() {
+        for p in [
+            ".env",
+            "apps/api/.env.production",
+            "prod.env",
+            "certs/server.pem",
+            "deploy/id_ed25519",
+            ".npmrc",
+            "config/secrets.yml",
+            "infra/terraform.tfvars",
+            "gcp/service-account-prod.json",
+            "keys\\private.KEY",
+        ] {
+            assert!(looks_secret(p), "{p}");
+        }
+        for p in [
+            ".env.example",
+            "src/env.rs",
+            "docs/secrets-management.md",
+            "deploy/id_ed25519.pub",
+            "src/keyboard.rs",
+            "package.json",
+        ] {
+            assert!(!looks_secret(p), "{p}");
+        }
+    }
+    #[test]
+    fn base_url_must_be_https_or_local() {
+        assert!(check_base_url("https://api.anthropic.com").is_ok());
+        assert!(check_base_url("http://127.0.0.1:8080").is_ok());
+        assert!(check_base_url("http://localhost:11434/v1").is_ok());
+        assert!(check_base_url("http://[::1]:9000").is_ok());
+        let e = check_base_url("http://evil.example.com").unwrap_err();
+        assert!(e.to_string().contains("must be https"), "{e}");
+        assert!(check_base_url("ftp://x").is_err());
+        assert!(
+            check_base_url("http://localhost.evil.com").is_err(),
+            "the host is compared whole"
+        );
+        assert_eq!(
+            host_of("https://user:pw@api.example.com:8443/x"),
+            "api.example.com"
+        );
     }
     #[test]
     fn changelog_like_js() {
