@@ -567,3 +567,38 @@ fn global_writes_through_a_dotfiles_symlink() {
     assert_eq!(s["model"], "x");
     assert!(s["hooks"]["SessionStart"].is_array(), "{s}");
 }
+
+#[test]
+fn settings_keep_their_key_order_and_get_a_backup() {
+    let d = project();
+    let p = d.path();
+    std::fs::create_dir_all(p.join(".claude")).unwrap();
+    // Keys in an order that sorting would change.
+    let original =
+        "{\n  \"zebra\": 1,\n  \"model\": \"x\",\n  \"alpha\": {\"b\": 1, \"a\": 2}\n}\n";
+    std::fs::write(p.join(".claude/settings.json"), original).unwrap();
+    let (code, _, err) = fsr(p, &["agents", "install"]);
+    assert_eq!(code, 0, "{err}");
+    let after = read(p, ".claude/settings.json").unwrap();
+    let pos = |k: &str| {
+        after
+            .find(k)
+            .unwrap_or_else(|| panic!("{k} missing in {after}"))
+    };
+    assert!(
+        pos("\"zebra\"") < pos("\"model\"")
+            && pos("\"model\"") < pos("\"alpha\"")
+            && pos("\"alpha\"") < pos("\"hooks\""),
+        "existing keys keep their order, the hook goes last: {after}"
+    );
+    assert!(pos("\"b\"") < pos("\"a\""), "nested order too: {after}");
+    assert_eq!(
+        read(p, ".claude/settings.json.bak").unwrap(),
+        original,
+        "the file as it was is kept beside it"
+    );
+    // A second install changes nothing, so it writes no new backup.
+    std::fs::remove_file(p.join(".claude/settings.json.bak")).unwrap();
+    assert_eq!(fsr(p, &["agents", "install"]).0, 0);
+    assert!(read(p, ".claude/settings.json.bak").is_none());
+}

@@ -6,8 +6,28 @@ use anyhow::{Context, Result};
 use std::io::Write;
 use std::path::Path;
 
-/// Atomically replace `path` with `contents` (creating parent dirs).
+/// The file a symlink chain ends at (`path` itself when it is not a link).
+/// A link to a file that doesn't exist yet resolves to where it points.
+pub fn resolve_symlink(path: &Path) -> std::path::PathBuf {
+    let mut p = path.to_path_buf();
+    for _ in 0..16 {
+        let Ok(target) = std::fs::read_link(&p) else {
+            break;
+        };
+        p = match p.parent() {
+            Some(dir) if target.is_relative() => dir.join(target),
+            _ => target,
+        };
+    }
+    p
+}
+
+/// Atomically replace `path` with `contents` (creating parent dirs). A
+/// symlink stays a symlink: the file it points to is the one replaced
+/// (a dotfiles-managed `~/.zshrc`, for example).
 pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
+    let resolved = resolve_symlink(path);
+    let path = resolved.as_path();
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
@@ -65,6 +85,39 @@ mod tests {
             std::fs::read_dir(p.parent().unwrap()).unwrap().count(),
             1,
             "no temp files left"
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_goes_through_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("dotfiles")).unwrap();
+        let real = d.path().join("dotfiles/zshrc");
+        std::fs::write(&real, "old").unwrap();
+        let link = d.path().join(".zshrc");
+        std::os::unix::fs::symlink("dotfiles/zshrc", &link).unwrap();
+        write_atomic(&link, b"new").unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link is still a link"
+        );
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        // A link to a file that doesn't exist yet creates the target.
+        let dangling = d.path().join(".bashrc");
+        std::os::unix::fs::symlink(d.path().join("dotfiles/bashrc"), &dangling).unwrap();
+        write_atomic(&dangling, b"x").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("dotfiles/bashrc")).unwrap(),
+            "x"
+        );
+        assert!(
+            std::fs::symlink_metadata(&dangling)
+                .unwrap()
+                .file_type()
+                .is_symlink()
         );
     }
     #[test]

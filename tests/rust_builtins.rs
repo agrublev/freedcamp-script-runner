@@ -287,3 +287,21 @@ fn completion_install_status_uninstall() {
     assert_eq!(code, 0);
     assert!(!fish.exists());
 }
+
+#[test]
+fn greet_keeps_a_symlinked_shell_config_a_symlink() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("dotfiles")).unwrap();
+    std::fs::write(d.path().join("dotfiles/bashrc"), "export A=1\n").unwrap();
+    std::os::unix::fs::symlink("dotfiles/bashrc", d.path().join(".bashrc")).unwrap();
+    let (code, out) = fsr(d.path(), &["greet", "install"]);
+    assert_eq!(code, 0, "{out}");
+    let link = std::fs::symlink_metadata(d.path().join(".bashrc")).unwrap();
+    assert!(link.file_type().is_symlink(), "~/.bashrc must stay a link");
+    assert!(
+        std::fs::read_to_string(d.path().join("dotfiles/bashrc"))
+            .unwrap()
+            .contains("# FSCR greet"),
+        "the greeting lands in the file the link points to"
+    );
+}

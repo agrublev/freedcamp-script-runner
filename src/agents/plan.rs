@@ -17,6 +17,9 @@ pub(super) struct Step {
     /// Unix mode for a file this step creates: shared repo files are 0644,
     /// personal settings 0600.
     pub mode: u32,
+    /// Keep the old text as `<file>.bak` before changing it (settings files:
+    /// they are re-serialized, not edited in place).
+    pub backup: bool,
 }
 
 /// Label of the user-level settings file (the real path is in the note).
@@ -41,6 +44,7 @@ impl Step {
             note: String::new(),
             state: State::Normal,
             mode: 0o644,
+            backup: false,
         }
     }
     pub fn changed(&self) -> bool {
@@ -229,6 +233,10 @@ fn hook_step(path: PathBuf, install: bool, scope: hook::Scope) -> Result<Step> {
         }
         _ => json!({}),
     };
+    // Only settings that hold something of the user's own are worth a backup.
+    s.backup = hook::without_hook(current.clone())
+        .as_object()
+        .is_none_or(|m| !m.is_empty());
     let next = if install {
         hook::with_hook(current.clone(), scope).with_context(|| format!("updating {file}"))?
     } else {
@@ -324,6 +332,11 @@ fn set_mode(_: &Path, _: u32) -> Result<()> {
 pub(super) fn apply(steps: &[Step]) -> Result<()> {
     let mut done: Vec<&str> = Vec::new();
     for s in steps.iter().filter(|s| s.changed()) {
+        if let (true, Some(old)) = (s.backup, &s.before) {
+            let bak = std::path::PathBuf::from(format!("{}.bak", s.path.display()));
+            crate::fsutil::write_atomic(&bak, old.as_bytes())
+                .with_context(|| format!("backing up {} to {}", s.file, bak.display()))?;
+        }
         let r = match &s.after {
             Some(t) => crate::fsutil::write_atomic(&s.path, t.as_bytes()).and_then(|_| {
                 if s.before.is_none() {

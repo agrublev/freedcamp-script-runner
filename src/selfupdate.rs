@@ -66,15 +66,78 @@ fn http(url: &str, timeout: u64) -> Result<reqwest::blocking::Response> {
         .with_context(|| format!("GET {url}"))
 }
 
-/// Replace the currently running executable. On Unix a rename over the running
-/// exe is atomic; on Windows the running exe must be renamed aside first.
-fn replace_binary(new_bin: &Path, exe: &Path) -> Result<()> {
-    if std::env::consts::OS == "windows" {
-        let old = exe.with_extension("exe.old");
-        let _ = std::fs::remove_file(&old);
-        std::fs::rename(exe, &old).with_context(|| format!("moving {} aside", exe.display()))?;
+/// Compare a downloaded file with the text of its `.sha256` file
+/// (`<hex>  <name>`). Any difference stops the update.
+fn verify_checksum(archive: &Path, sum_text: &str) -> Result<()> {
+    let want = sum_text
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if want.is_empty() {
+        bail!("checksum file is empty");
     }
-    std::fs::rename(new_bin, exe).with_context(|| format!("replacing {}", exe.display()))
+    if want.len() != 64 || !want.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("checksum file does not hold a SHA-256 hash");
+    }
+    let got = sha256_file(archive)?;
+    if want != got {
+        bail!("checksum mismatch (expected {want}, got {got})");
+    }
+    Ok(())
+}
+
+/// Replace the running executable with `new_bin`.
+///
+/// The new binary is first copied next to the executable, because a rename
+/// only works inside one filesystem and the download sits in the temp folder.
+/// Then it is renamed into place: over the old file on Unix; on Windows
+/// (`aside`), where a running exe can't be overwritten, the old exe is moved
+/// to `fsr.exe.old` first and moved back if the swap fails.
+fn replace_binary(new_bin: &Path, exe: &Path, aside: bool) -> Result<()> {
+    let dir = exe
+        .parent()
+        .context("the fsr binary has no parent folder")?;
+    let name = exe
+        .file_name()
+        .context("the fsr binary has no file name")?
+        .to_string_lossy();
+    let staged = dir.join(format!(".{name}.update-{}", std::process::id()));
+    std::fs::copy(new_bin, &staged).with_context(|| {
+        format!(
+            "copying the new binary to {} (is the folder writable?)",
+            dir.display()
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(exe)
+            .map(|m| m.permissions().mode())
+            .unwrap_or(0o755);
+        let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode | 0o111));
+    }
+    let swap = || -> Result<()> {
+        if aside {
+            let old = exe.with_extension("exe.old");
+            let _ = std::fs::remove_file(&old);
+            std::fs::rename(exe, &old)
+                .with_context(|| format!("moving {} aside", exe.display()))?;
+            if let Err(e) = std::fs::rename(&staged, exe) {
+                // Put the old binary back so fsr still starts.
+                let _ = std::fs::rename(&old, exe);
+                return Err(e).with_context(|| format!("replacing {}", exe.display()));
+            }
+            Ok(())
+        } else {
+            std::fs::rename(&staged, exe).with_context(|| format!("replacing {}", exe.display()))
+        }
+    };
+    let result = swap();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 /// Remove a leftover `.old` backup from a previous Windows update (best effort).
@@ -172,19 +235,7 @@ pub fn cmd_selfupdate(yes: bool) -> Result<i32> {
         if !resp.status().is_success() {
             bail!("checksum download failed: {} {}", resp.status(), sum_url);
         }
-        let want = resp
-            .text()?
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_lowercase();
-        if want.is_empty() {
-            bail!("checksum file is empty");
-        }
-        let got = sha256_file(&archive)?;
-        if want != got {
-            bail!("checksum mismatch (expected {want}, got {got})");
-        }
+        verify_checksum(&archive, &resp.text()?)?;
     }
 
     std::fs::create_dir_all(&out_dir).context("creating extract dir")?;
@@ -225,7 +276,7 @@ pub fn cmd_selfupdate(yes: bool) -> Result<i32> {
         }
     }
 
-    replace_binary(&new_bin, &exe)?;
+    replace_binary(&new_bin, &exe, std::env::consts::OS == "windows")?;
     log_success(&format!(
         "Updated fsr: v{current} → {latest} — restart fsr to use the new version"
     ));
@@ -266,6 +317,74 @@ mod tests {
         let (ext, file) = asset_name("windows", "arm64");
         assert_eq!(ext, "zip");
         assert_eq!(file, "fsr-windows-arm64.zip");
+    }
+
+    #[test]
+    fn checksum_mismatch_stops_the_update() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("fsr.tar.gz");
+        std::fs::write(&f, b"binary").unwrap();
+        let good = sha256_file(&f).unwrap();
+        assert!(verify_checksum(&f, &format!("{good}  fsr.tar.gz\n")).is_ok());
+        assert!(verify_checksum(&f, &good.to_uppercase()).is_ok());
+        let bad = "0".repeat(64);
+        let e = verify_checksum(&f, &bad).unwrap_err().to_string();
+        assert!(e.contains("checksum mismatch"), "{e}");
+        for junk in ["", "   \n", "<html>Not Found</html>", "abc123"] {
+            assert!(verify_checksum(&f, junk).is_err(), "{junk:?}");
+        }
+    }
+
+    #[test]
+    fn replace_binary_copies_across_folders() {
+        // The download lives in another folder (often another filesystem).
+        let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let new = from.path().join("fsr");
+        std::fs::write(&new, b"new").unwrap();
+        let exe = to.path().join("fsr");
+        std::fs::write(&exe, b"old").unwrap();
+        replace_binary(&new, &exe, false).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert!(new.exists(), "the download is copied, not moved");
+        assert_eq!(
+            std::fs::read_dir(to.path()).unwrap().count(),
+            1,
+            "no staging file left"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0, "the new binary is executable");
+        }
+    }
+
+    #[test]
+    fn replace_binary_windows_style_keeps_the_old_exe_aside() {
+        let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let new = from.path().join("fsr.exe");
+        std::fs::write(&new, b"new").unwrap();
+        let exe = to.path().join("fsr.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        replace_binary(&new, &exe, true).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(to.path().join("fsr.exe.old")).unwrap(),
+            b"old"
+        );
+    }
+
+    #[test]
+    fn failed_replace_leaves_the_installed_binary_alone() {
+        let to = tempfile::tempdir().unwrap();
+        let exe = to.path().join("fsr");
+        std::fs::write(&exe, b"old").unwrap();
+        let missing = to.path().join("does-not-exist");
+        for aside in [false, true] {
+            assert!(replace_binary(&missing, &exe, aside).is_err());
+            assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+            assert_eq!(std::fs::read_dir(to.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]
