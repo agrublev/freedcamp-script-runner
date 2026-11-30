@@ -35,7 +35,7 @@ fn js_encrypt_rust_decrypt() {
 
 #[test]
 fn rust_encrypt_js_decrypt() {
-    let ct = fsr::crypto::encrypt("secret ✓".as_bytes(), "pw");
+    let ct = fsr::crypto::encrypt_v1("secret ✓".as_bytes(), "pw");
     let Some(pt) = node(&format!(
         "import {{decrypt}} from './tests/support/encryption.mjs'; process.stdout.write(decrypt('{ct}', 'pw'))"
     )) else {

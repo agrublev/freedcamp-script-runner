@@ -11,24 +11,43 @@ use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-pub fn get_pass() -> Result<Zeroizing<String>> {
+/// The password: `FSR_SECRET`, or a prompt. `confirm` asks twice, so a typo
+/// while encrypting can't lock the file.
+pub fn get_pass(confirm: bool) -> Result<Zeroizing<String>> {
     if let Ok(p) = std::env::var("FSR_SECRET") {
         return Ok(Zeroizing::new(p));
     }
-    let p = rpassword::prompt_password("Enter a SECRET key (same as pass app) : ")
-        .context("reading password")?;
-    Ok(Zeroizing::new(p))
+    if !crate::ui::can_prompt() {
+        bail!("no password: set FSR_SECRET, or run this in a terminal to type it");
+    }
+    let p = Zeroizing::new(
+        rpassword::prompt_password("Enter a SECRET key (same as pass app) : ")
+            .context("reading password")?,
+    );
+    if confirm {
+        let again = Zeroizing::new(
+            rpassword::prompt_password("Type the SECRET key again : ")
+                .context("reading password")?,
+        );
+        if *p != *again {
+            bail!("the two SECRET keys are different: nothing was encrypted");
+        }
+    }
+    if p.is_empty() {
+        bail!("the SECRET key is empty");
+    }
+    Ok(p)
 }
 
 fn confirm_overwrite(path: &Path, yes: bool) -> Result<bool> {
     if yes || !path.exists() {
         return Ok(true);
     }
-    eprintln!("\x1b[1;31mFILE ALREADY EXISTS ARE YOU SURE?\x1b[0m");
-    Ok(dialoguer::Confirm::new()
-        .with_prompt(format!("Sure wanna override file {}?", path.display()))
-        .default(false)
-        .interact()?)
+    crate::ui::confirm(
+        &format!("{} already exists. Overwrite it?", path.display()),
+        false,
+        "pass --yes (-y) to overwrite it",
+    )
 }
 
 pub fn encrypt_file(plain: &Path, out: &Path, pass: &str, yes: bool) -> Result<bool> {
@@ -39,7 +58,28 @@ pub fn encrypt_file(plain: &Path, out: &Path, pass: &str, yes: bool) -> Result<b
         std::fs::read(plain).with_context(|| format!("reading {}", plain.display()))?,
     );
     fsutil::write_atomic(out, crypto::encrypt(&data, pass).as_bytes())?;
+    eprintln!(
+        "\x1b[1;32mENCRYPTED FILE:\x1b[0m {} → {}",
+        plain.display(),
+        out.display()
+    );
+    eprintln!(
+        "  {} is still on disk in plain text: keep it out of git (.gitignore) or delete it.",
+        plain.display()
+    );
     Ok(true)
+}
+
+/// First free `<file>.bak`, `<file>.bak.1`, … name.
+fn backup_path(file: &Path) -> PathBuf {
+    let base = format!("{}.bak", file.display());
+    let mut candidate = PathBuf::from(&base);
+    let mut n = 0;
+    while candidate.exists() {
+        n += 1;
+        candidate = PathBuf::from(format!("{base}.{n}"));
+    }
+    candidate
 }
 
 pub fn decrypt_file(enc: &Path, out: &Path, pass: &str, yes: bool) -> Result<bool> {
@@ -47,18 +87,43 @@ pub fn decrypt_file(enc: &Path, out: &Path, pass: &str, yes: bool) -> Result<boo
     let text =
         std::fs::read_to_string(enc).with_context(|| format!("reading {}", enc.display()))?;
     let plain = crypto::decrypt(&text, pass)?;
-    if !confirm_overwrite(out, yes)? {
+    let old_format = !crypto::is_v2(&text);
+    let in_place = match (std::fs::canonicalize(enc), std::fs::canonicalize(out)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => enc == out,
+    };
+    if in_place {
+        // The old format can't tell a wrong password from a right one every
+        // time, so the encrypted original is kept before it is replaced.
+        let bak = backup_path(enc);
+        std::fs::copy(enc, &bak).with_context(|| format!("backing up to {}", bak.display()))?;
+        eprintln!("Kept the encrypted original as {}", bak.display());
+    } else if !confirm_overwrite(out, yes)? {
         return Ok(false);
     }
     fsutil::write_atomic(out, &plain)?;
     eprintln!("\x1b[1;32mDECRYPTED FILE:\x1b[0m {}", out.display());
+    if old_format {
+        eprintln!(
+            "  {} uses fsr's old, weaker encryption format. Run `fsr encrypt {}` to save it in the current one.",
+            enc.display(),
+            out.display()
+        );
+    }
     Ok(true)
 }
 
 /// `fsr encrypt <file>` → `<file>.encrypted` (JS default naming).
 pub fn cmd_encrypt(file: &Path, yes: bool) -> Result<()> {
+    if !file.is_file() {
+        bail!("{} is not a file", file.display());
+    }
     let out = PathBuf::from(format!("{}.encrypted", file.display()));
-    encrypt_file(file, &out, &get_pass()?, yes)?;
+    // Ask about overwriting before asking for a password.
+    if !confirm_overwrite(&out, yes)? {
+        return Ok(());
+    }
+    encrypt_file(file, &out, &get_pass(true)?, true)?;
     Ok(())
 }
 
@@ -74,9 +139,10 @@ pub fn decrypt_target(file: &Path, out: Option<&Path>) -> PathBuf {
     }
 }
 
-/// `fsr decrypt <file> [-o out]`: any file name; in place when no `.encrypted`.
+/// `fsr decrypt <file> [-o out]`: any file name; in place (with a `.bak` of
+/// the encrypted file) when there is no `.encrypted` to strip.
 pub fn cmd_decrypt(file: &Path, out: Option<&Path>, yes: bool) -> Result<()> {
-    decrypt_file(file, &decrypt_target(file, out), &get_pass()?, yes)?;
+    decrypt_file(file, &decrypt_target(file, out), &get_pass(false)?, yes)?;
     Ok(())
 }
 
@@ -91,7 +157,6 @@ pub fn configured_paths(root: &Path, entry: &str) -> (PathBuf, PathBuf) {
 /// `fsr encryption`: encrypt/decrypt every `package.json > fscripts.encryptedFiles`
 /// entry and make sure the plaintext paths are in `.gitignore`.
 pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result<()> {
-    let pass = get_pass()?;
     let encrypt = match direction {
         Some("encrypt") => true,
         Some("decrypt") => false,
@@ -105,6 +170,7 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
                 == 0
         }
     };
+    let pass = get_pass(encrypt)?;
     let pkg = fsutil::read_json(&root.join("package.json"))?;
     let files: Vec<String> = pkg["fscripts"]["encryptedFiles"]
         .as_array()
@@ -147,6 +213,73 @@ mod tests {
         assert_eq!(p, Path::new("/r/conf/config.json"));
         let (e, _) = configured_paths(Path::new("/r"), "config.json");
         assert_eq!(e, Path::new("/r/.config.json"));
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    /// A v2 file with a low scrypt cost, so the tests stay fast.
+    fn quick_v2(plain: &[u8], pass: &str) -> String {
+        crypto::encrypt_v2_with(plain, pass, 10, [1; 16], [2; 24])
+    }
+
+    #[test]
+    fn in_place_decrypt_keeps_a_backup_of_the_encrypted_file() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("secret.bin");
+        let enc = quick_v2(b"plain", "pw");
+        std::fs::write(&f, &enc).unwrap();
+        assert!(decrypt_file(&f, &f, "pw", false).unwrap());
+        assert_eq!(std::fs::read(&f).unwrap(), b"plain");
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("secret.bin.bak")).unwrap(),
+            enc,
+            "the encrypted original survives"
+        );
+        // A second in-place decrypt doesn't overwrite the first backup.
+        std::fs::write(&f, &enc).unwrap();
+        assert!(decrypt_file(&f, &f, "pw", false).unwrap());
+        assert!(d.path().join("secret.bin.bak.1").exists());
+    }
+
+    #[test]
+    fn wrong_password_touches_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("secret.bin");
+        let enc = quick_v2(b"plain", "pw");
+        std::fs::write(&f, &enc).unwrap();
+        assert!(decrypt_file(&f, &f, "nope", true).is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), enc);
+        assert!(!d.path().join("secret.bin.bak").exists());
+    }
+
+    #[test]
+    fn old_format_files_still_decrypt() {
+        let d = tempfile::tempdir().unwrap();
+        let enc = d.path().join("a.json.encrypted");
+        std::fs::write(&enc, crypto::encrypt_v1(b"{}", "pw")).unwrap();
+        let out = d.path().join("a.json");
+        assert!(decrypt_file(&enc, &out, "pw", true).unwrap());
+        assert_eq!(std::fs::read(&out).unwrap(), b"{}");
+        assert!(!d.path().join("a.json.encrypted.bak").exists());
+    }
+
+    #[test]
+    fn encrypt_writes_the_current_format() {
+        let d = tempfile::tempdir().unwrap();
+        let plain = d.path().join(".env");
+        std::fs::write(&plain, "A=1\n").unwrap();
+        let out = d.path().join(".env.encrypted");
+        assert!(encrypt_file(&plain, &out, "pw", true).unwrap());
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert!(crypto::is_v2(&text), "{text}");
+        assert_eq!(&*crypto::decrypt(&text, "pw").unwrap(), b"A=1\n");
+        assert!(
+            plain.exists(),
+            "the plaintext is left for the user to remove"
+        );
     }
 }
 
