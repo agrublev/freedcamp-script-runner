@@ -29,8 +29,12 @@ pub const MENU: &[(&str, &str)] = &[
         "Encrypt or decrypt secret files interactively",
     ),
     (
+        "init",
+        "Create fscripts.md: a starter, or an import of your existing scripts",
+    ),
+    (
         "generate",
-        "Generate a sample fscripts.md from package.json",
+        "Create fscripts.md from the scripts in package.json",
     ),
     ("toc", "Regenerate the Table of Contents in fscripts.md"),
     (

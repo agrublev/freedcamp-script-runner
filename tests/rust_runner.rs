@@ -173,14 +173,14 @@ fn non_interactive_commands() {
     );
     assert_eq!(out(&["run", "ok"]).0, 0, "toc'd file still runs");
     let (c, s) = out(&["doctor", "--json"]);
-    assert_eq!(c, 1, "no package.json is a critical failure");
+    assert_eq!(c, 0, "fsr needs no package.json: {s}");
     assert!(s.contains("\"fscriptsFile\""), "{s}");
     assert!(s.contains("\"summary\""), "{s}");
     assert!(s.contains("fscripts.md file"), "{s}");
     let (c, s) = out(&["doctor", "--verbose"]);
-    assert_eq!(c, 1);
+    assert_eq!(c, 0);
     assert!(s.contains("Node.js version"), "{s}");
-    assert_eq!(out(&["doctor", "-f"]).0, 1);
+    assert_eq!(out(&["doctor", "-f"]).0, 0);
     std::fs::write(d.path().join("package.json"), r#"{"scripts":{"b":"tsc"}}"#).unwrap();
     assert_eq!(out(&["scripts"]).1.trim(), "b  tsc");
     assert_eq!(out(&["clear"]).0, 0);

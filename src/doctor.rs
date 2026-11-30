@@ -156,10 +156,9 @@ pub fn label(name: &str) -> &str {
     }
 }
 
-/// Starter written by `fsr doctor --fix` when fscripts.md is missing
-/// (`lib/doctor/fileSystem.js`). The check stays failed; the file appears after.
-pub const STARTER_FSCRIPTS: &str =
-    "# Scripts\n\n## hello\nSay hello\n\n```bash\necho \"Hello from FSCR!\"\n```\n";
+/// Starter written by `fsr doctor --fix` when fscripts.md is missing: the
+/// same file `fsr init` writes.
+pub const STARTER_FSCRIPTS: &str = crate::import::STARTER;
 
 fn node_message(raw: &str, ok: bool) -> String {
     let ver = raw.trim().trim_start_matches('v');
@@ -205,39 +204,56 @@ pub fn run_checks(cwd: &Path, cache: &Cache, fix: bool) -> Vec<Check> {
             "not installed".into(),
         ),
     }
+    // fsr itself needs no package.json: only `fsr scripts`, `bump`, `upgrade`
+    // and `generate` read it, so a folder without one is healthy.
+    let pkg = cwd.join("package.json");
     let pm = package_manager(cwd);
-    match version_of(pm) {
-        Some(v) => push("packageManager", true, true, format!("{pm} {v}"), pm.into()),
-        None => push(
+    if !pkg.exists() {
+        push(
             "packageManager",
-            false,
             true,
-            format!("{pm} not found on PATH"),
-            pm.into(),
-        ),
+            false,
+            "not needed (no package.json in this folder)".into(),
+            String::new(),
+        );
+    } else {
+        match version_of(pm) {
+            Some(v) => push("packageManager", true, true, format!("{pm} {v}"), pm.into()),
+            None => push(
+                "packageManager",
+                false,
+                true,
+                format!("{pm} not found on PATH"),
+                pm.into(),
+            ),
+        }
     }
     match version_of("git") {
         Some(v) => push("git", true, false, v.clone(), v),
         None => push("git", false, false, "git not found".into(), String::new()),
     }
     let fscripts = cwd.join("fscripts.md");
+    let mut lint: Vec<String> = Vec::new();
     match crate::parse::parse_script_file(cwd, None) {
-        Ok(Some(p)) => push(
-            "fscriptsFile",
-            true,
-            false,
-            format!(
-                "{} tasks in {} categories",
-                p.all_tasks.len(),
-                p.categories.len()
-            ),
-            fscripts.display().to_string(),
-        ),
+        Ok(Some(p)) => {
+            lint = crate::parse::lint(&p);
+            push(
+                "fscriptsFile",
+                true,
+                false,
+                format!(
+                    "{} tasks in {} categories",
+                    p.all_tasks.len(),
+                    p.categories.len()
+                ),
+                fscripts.display().to_string(),
+            );
+        }
         Ok(None) => push(
             "fscriptsFile",
             false,
             false,
-            "fscripts.md not found (run 'fsr generate')".into(),
+            "fscripts.md not found (run 'fsr init', or 'fsr doctor --fix')".into(),
             fscripts.display().to_string(),
         ),
         Err(e) => push(
@@ -248,22 +264,32 @@ pub fn run_checks(cwd: &Path, cache: &Cache, fix: bool) -> Vec<Check> {
             fscripts.display().to_string(),
         ),
     }
-    let pkg = cwd.join("package.json");
-    match crate::fsutil::read_json(&pkg) {
-        Ok(_) => push(
+    if !pkg.exists() {
+        push(
             "packageJson",
             true,
-            true,
-            "valid".into(),
-            pkg.display().to_string(),
-        ),
-        Err(e) => push(
-            "packageJson",
             false,
-            true,
-            format!("{e:#}"),
+            "not found, and not needed: fsr reads it only for `fsr scripts`, `generate`, `bump` and `upgrade`"
+                .into(),
             pkg.display().to_string(),
-        ),
+        );
+    } else {
+        match crate::fsutil::read_json(&pkg) {
+            Ok(_) => push(
+                "packageJson",
+                true,
+                true,
+                "valid".into(),
+                pkg.display().to_string(),
+            ),
+            Err(e) => push(
+                "packageJson",
+                false,
+                true,
+                format!("{e:#}"),
+                pkg.display().to_string(),
+            ),
+        }
     }
     let writable = tempfile::NamedTempFile::new_in(cwd).is_ok();
     push(
@@ -300,6 +326,13 @@ pub fn run_checks(cwd: &Path, cache: &Cache, fix: bool) -> Vec<Check> {
             cache.file().display().to_string(),
         ),
     }
+    // Tasks that can't run as written are a warning, not a failure.
+    if !lint.is_empty()
+        && let Some(c) = out.iter_mut().find(|c| c.name == "fscriptsFile")
+    {
+        c.warning = true;
+        c.message = format!("{}; {}", c.message, lint.join("; "));
+    }
     perf_checks(&mut out, startup);
     out
 }
@@ -331,20 +364,25 @@ fn fix_fscripts(cwd: &Path, checks: &[Check]) -> Result<Option<String>> {
         return Ok(None);
     }
     std::fs::write(&path, STARTER_FSCRIPTS)?;
-    Ok(Some("Created basic fscripts.md template".into()))
+    Ok(Some("Created a starter fscripts.md".into()))
 }
 
 /// Returns exit code: 1 if any critical check failed.
 /// `--json` prints Node's wrapper (`passed`, `summary`, `results`) and keeps
 /// the check id in `name` so existing consumers can find `fscriptsFile`.
 pub fn cmd_doctor(cwd: &Path, cache: &Cache, fix: bool, json: bool, verbose: bool) -> Result<i32> {
-    let checks = run_checks(cwd, cache, fix);
+    let mut checks = run_checks(cwd, cache, fix);
     let mut fixed = 0usize;
     let mut fix_message = None;
     if fix {
         match fix_fscripts(cwd, &checks) {
             Ok(Some(m)) => {
                 fixed += 1;
+                // The problem is gone, so the check is no longer a failure.
+                if let Some(c) = checks.iter_mut().find(|c| c.name == "fscriptsFile") {
+                    c.passed = true;
+                    c.message = format!("{m} (edit it, then run `fsr`)");
+                }
                 fix_message = Some(m);
             }
             Ok(None) => {}
@@ -401,7 +439,6 @@ pub fn cmd_doctor(cwd: &Path, cache: &Cache, fix: bool, json: bool, verbose: boo
                 }
             }
             if c.name == "fscriptsFile"
-                && !c.passed
                 && let Some(m) = &fix_message
             {
                 println!("\x1b[33m   Attempting to fix...\x1b[0m");
@@ -454,8 +491,19 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let c = Cache::new(d.path().join(".fsr"));
         let r = run_checks(d.path(), &c, true);
-        assert!(!r.iter().find(|c| c.name == "packageJson").unwrap().passed);
+        let pkg = r.iter().find(|c| c.name == "packageJson").unwrap();
+        assert!(pkg.passed && pkg.message.contains("not needed"), "{pkg:?}");
+        assert!(
+            r.iter()
+                .find(|c| c.name == "packageManager")
+                .unwrap()
+                .passed
+        );
         assert!(!r.iter().find(|c| c.name == "fscriptsFile").unwrap().passed);
+        assert!(
+            r.iter().all(|c| !c.critical || c.passed),
+            "a folder without package.json has no critical failure: {r:?}"
+        );
         assert!(r.iter().find(|c| c.name == "cache").unwrap().passed);
         let st = r.iter().find(|c| c.name == "startupTime").unwrap();
         assert!(
@@ -475,7 +523,7 @@ mod tests {
         assert!(!r.iter().find(|c| c.name == "fscriptsFile").unwrap().passed);
         assert!(!d.path().join("fscripts.md").exists());
         let code = cmd_doctor(d.path(), &c, true, true, true).unwrap();
-        assert_eq!(code, 1, "missing package.json is still critical");
+        assert_eq!(code, 0, "nothing critical is wrong without package.json");
         let body = std::fs::read_to_string(d.path().join("fscripts.md")).unwrap();
         assert_eq!(body, STARTER_FSCRIPTS);
         assert!(
@@ -484,6 +532,34 @@ mod tests {
                 .find(|c| c.name == "fscriptsFile")
                 .unwrap()
                 .passed
+        );
+    }
+    #[test]
+    fn a_broken_package_json_is_still_critical() {
+        let d = tempfile::tempdir().unwrap();
+        let c = Cache::new(d.path().join(".fsr"));
+        std::fs::write(d.path().join("package.json"), "{oops").unwrap();
+        let r = run_checks(d.path(), &c, false);
+        let pkg = r.iter().find(|c| c.name == "packageJson").unwrap();
+        assert!(!pkg.passed && pkg.critical, "{pkg:?}");
+        assert_eq!(cmd_doctor(d.path(), &c, false, true, false).unwrap(), 1);
+    }
+    #[test]
+    fn fscripts_check_warns_about_lint() {
+        let d = tempfile::tempdir().unwrap();
+        let c = Cache::new(d.path().join(".fsr"));
+        std::fs::write(
+            d.path().join("fscripts.md"),
+            "# G\n\n## empty\n\n## ok\n\n```bash\necho\n```\n",
+        )
+        .unwrap();
+        let r = run_checks(d.path(), &c, false);
+        let f = r.iter().find(|c| c.name == "fscriptsFile").unwrap();
+        assert!(f.passed && f.warning, "{f:?}");
+        assert!(
+            f.message.contains("'empty' has no code block"),
+            "{}",
+            f.message
         );
     }
     #[test]
