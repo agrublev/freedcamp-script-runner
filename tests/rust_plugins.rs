@@ -1,4 +1,6 @@
 //! Plugin host integration: examples/plugins + a hook-recording plugin.
+// These tests drive sh scripts and Unix permissions; tests/rust_windows.rs covers Windows.
+#![cfg(unix)]
 use std::path::Path;
 use std::process::Command;
 

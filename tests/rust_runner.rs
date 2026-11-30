@@ -1,4 +1,6 @@
 //! Integration tests for the Rust runner (exit codes, fail-fast, siblings, env, PATH).
+// These tests drive sh scripts and Unix permissions; tests/rust_windows.rs covers Windows.
+#![cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
 

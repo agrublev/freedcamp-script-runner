@@ -2,7 +2,9 @@ name: Test
 
 on:
   push:
-    branches: [Development]
+    # agent/** is temporary: it gives the growth-plan branch CI runs before
+    # its pull request exists. Remove it when that branch is merged.
+    branches: [Development, "agent/**"]
   pull_request:
     branches: [Development]
   workflow_dispatch:

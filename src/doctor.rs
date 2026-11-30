@@ -511,9 +511,13 @@ mod tests {
             "{}",
             st.message
         );
-        let mem = r.iter().find(|c| c.name == "memoryUsage").unwrap();
-        assert!(mem.message.contains("MB"), "{}", mem.message);
-        assert!(peak_rss_mb().unwrap() > 0.0);
+        // Peak memory is read with getrusage, which Windows does not have.
+        #[cfg(unix)]
+        {
+            let mem = r.iter().find(|c| c.name == "memoryUsage").unwrap();
+            assert!(mem.message.contains("MB"), "{}", mem.message);
+            assert!(peak_rss_mb().unwrap() > 0.0);
+        }
     }
     #[test]
     fn fix_writes_starter_after_the_check_is_recorded() {

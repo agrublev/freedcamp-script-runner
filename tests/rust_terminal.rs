@@ -1,4 +1,6 @@
 //! Signals, panics and the shipped encrypted fixture.
+// The pty, signals and process groups used here exist on Unix only.
+#![cfg(unix)]
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::path::Path;

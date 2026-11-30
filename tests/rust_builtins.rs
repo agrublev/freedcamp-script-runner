@@ -1,4 +1,6 @@
 //! deploy / notify / greet / publish (native ports of the JS built-ins).
+// These tests drive sh scripts and Unix permissions; tests/rust_windows.rs covers Windows.
+#![cfg(unix)]
 use std::path::Path;
 use std::process::Command;
 
