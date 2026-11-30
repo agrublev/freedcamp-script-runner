@@ -20,6 +20,8 @@
 - [Testing](#testing)
   * [test](#test)
   * [test:watch](#testwatch)
+- [Website](#website)
+  * [website:deploy](#websitedeploy)
 <!-- end toc -->
 
 # Agent Guide
@@ -46,10 +48,13 @@ Run tasks with `fsr run <task>` instead of retyping their commands. When the use
 - run the tests: `fsr run test`
 - build: `fsr run build`
 - release: `fsr run release` (patch) or `fsr run release:tag` (minor), only when asked
+- deploy the website (fscr.one): `fsr run website:deploy`, only when asked
 
 ## Releases and deploys
 
 Only when the user explicitly asks, from a clean `Development` after the PR is merged. Both release tasks run `scripts/release.sh`: it bumps the version, dates the `[Unreleased]` notes in `CHANGELOG.md` as that version, runs the tests, then commits, tags and pushes, and the tag publishes the GitHub Release. Confirm the version bump first.
+
+The website is deployed separately: a release does not update fscr.one. `website:deploy` publishes whatever is in `website/` right now, so run it from a clean, up-to-date `Development` too. Setup is in `website/README.md`.
 
 # Fun
 
@@ -155,4 +160,19 @@ Starts the test runner in watch mode — re-runs only the affected tests on ever
 
 ```bash
 cargo watch -c -x test
+```
+
+# Website
+
+The landing page at https://fscr.one, hosted on Firebase (project `fscr-4a87c`, site `fscr`).
+
+## website:deploy
+
+Installs the site's packages, builds it into `website/dist/` and publishes it to fscr.one. Stops at the first failing step. Needs a one-time Firebase login: see `website/README.md`.
+
+```bash
+cd website &&
+yarn install --frozen-lockfile &&
+yarn build &&
+firebase deploy --only hosting
 ```

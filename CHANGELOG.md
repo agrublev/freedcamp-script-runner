@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `# Agent Guide` in `fscripts.md` is now reserved for agent rules: it is no longer a category and its `##` headings are not tasks.
 - `fsr agents` is now a built-in command; a task named `agents` still runs with `fsr run agents`.
 - The website now shows the macOS/Linux and Windows install commands instead of download buttons that linked to GitHub. The footer "Downloads" link is now "Install" and jumps to those commands.
+- The website shows v7.7.4, and its `llms.txt` now describes `fsr agents`.
 - `fsr publish` is now an alias of `fsr deploy` (Surge), as in the Node CLI. Publishing a package to npm moved to `fsr npm-publish`.
 - `fsr doctor --json` now prints an object with `passed`, `summary` and `results`, as the Node CLI did, instead of a bare array. Each result keeps its `name` id and adds `label` and `details`.
 - `scripts/release.sh` now turns the `## [Unreleased]` notes in `CHANGELOG.md` into the new version's dated section.

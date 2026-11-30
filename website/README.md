@@ -20,20 +20,40 @@ yarn build
 
 Vite writes the deployable static files to `website/dist/`.
 
-## Deploy to Surge
+## Deploy to fscr.one
 
-Authenticate once with a Surge account, then deploy the production build to
-the project domain:
+The site is on Firebase Hosting: project `fscr-4a87c`, site `fscr`.
+
+### One-time setup
+
+1. Install the CLI: `npm install -g firebase-tools`
+2. In a real terminal (these commands fail without one), log in with the Google
+   account that owns the project and select it for this folder:
+
+   ```bash
+   cd website
+   firebase login:add
+   firebase login:use <that-email>
+   ```
+
+   If it is your only Firebase account, `firebase login` is enough.
+
+### Every deploy
+
+From the repository root:
 
 ```bash
-npx surge login
-cd website
-yarn build
-npx surge dist fsr.surge.sh
+fsr run website:deploy
 ```
 
-Choose a different `<name>.surge.sh` domain if `fsr.surge.sh` is unavailable.
-The deployed site needs no server-side environment variables.
+Then check that the date is today:
+
+```bash
+curl -sI https://fscr.one | grep -i last-modified
+```
+
+A `403 The caller does not have permission` error means the wrong account is
+selected. Run `firebase login:list` inside `website/`.
 
 ## Content checklist
 
