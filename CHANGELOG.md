@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `fsr init`, which creates `fscripts.md`. It imports `package.json` scripts, a `justfile`, a `Makefile` or a `Taskfile.yml` when it finds one (`--from <file>` picks the file), and writes a two-task starter otherwise (`--starter` forces it).
 - Added a stronger encryption format. `fsr encrypt` now derives the key with scrypt and encrypts with XChaCha20-Poly1305, so a wrong password or a changed file is always detected. Files encrypted by earlier versions still decrypt, and fsr suggests re-encrypting them.
 - `fsr commit` now takes its model from `FSR_COMMIT_MODEL` (or `ANTHROPIC_MODEL`).
+- Added more ways to install. Each release now carries `install.sh` and `install.ps1`, a Homebrew formula (`fsr.rb`), a Scoop manifest (`fsr.json`) and winget manifests. The repository also has `cargo binstall` metadata, an npm launcher package (`npm/`, published as `fscr`) that downloads the native binary, a `setup-fsr` GitHub Action, a Nix flake and a Dockerfile.
+- Release files now carry a GitHub build attestation: `gh attestation verify <file> --repo agrublev/freedcamp-script-runner`.
+- The GitHub Release notes are now the release's `CHANGELOG.md` section.
 - Added a trust check for plugins. Plugins in `.fsr/plugins` and `node_modules/fscr-plugin-*` come with the repository, so fsr now loads them only after you trust the folder: answer the prompt on a terminal, run `fsr plugins trust`, pass `--allow-plugins` or set `FSR_ALLOW_PLUGINS=1` (for CI). fsr asks again when a plugin file changes. `fsr plugins status` and `fsr plugins untrust` show and remove the trust.
 - Added `fsr agents`: coding agents (Claude Code, Codex, Grok, Gemini, Cursor, Copilot…) now read `fscripts.md`, so you can ask them to "start the app", "run the tests" or "release" and they run the right task, following your team's rules.
   - `fsr agents install` adds an `# Agent Guide` section to `fscripts.md` (commit style, a branch per feature, pull-request rules, which task answers which request). It points `AGENTS.md` and `CLAUDE.md` at it (and `GEMINI.md` with `--gemini`).
@@ -50,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fsr commit` refuses an `ANTHROPIC_BASE_URL` that is plain `http://` unless it points at this machine. `FSR_ALLOW_INSECURE_BASE_URL=1` overrides that.
 - `fsr agents install` now keeps the order of the keys in `.claude/settings.json` and `~/.claude/settings.json`, and saves the previous file as `settings.json.bak` when it held settings of your own.
 - `fsr doctor` no longer fails in a folder without `package.json`, which fsr does not need. A `package.json` that can't be parsed is still an error.
+- `install.sh` and `install.ps1` now stop when the checksum can't be downloaded. `FSR_SKIP_VERIFY=1` installs without it. A checksum that does not match always stops.
+- The installers now warn when an older `fsr` earlier on `PATH` would still be the one that runs, and say when a new terminal is needed.
+- The Rust crate is now named `fsr-cli` (`fsr` is taken on crates.io). The binary is still `fsr`.
+- Release binaries are now built nightly and for tags, not on every push to `Development`.
 - `# Agent Guide` in `fscripts.md` is now reserved for agent rules: it is no longer a category and its `##` headings are not tasks.
 - `fsr agents` is now a built-in command; a task named `agents` still runs with `fsr run agents`.
 - The website now shows the macOS/Linux and Windows install commands instead of download buttons that linked to GitHub. The footer "Downloads" link is now "Install" and jumps to those commands.
@@ -72,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `fsr self-update` failing when the temp folder is on another disk than the fsr binary. The new binary is now copied next to the old one before the swap, and on Windows the old exe is put back if the swap fails.
 - Fixed `fsr greet install`, `fsr completion install` and other config writes replacing a symlinked file (a dotfiles-managed `~/.zshrc`) with a regular one. The file the link points to is now updated.
 - Fixed `fsr doctor --fix` still reporting the missing `fscripts.md` as failed after creating it. `fsr doctor` also warns about tasks that can't run as written.
+- Fixed `install.ps1` installing a download whose checksum did not match: the mismatch was caught and shown as a warning.
+- Fixed `install.ps1` writing a leading `;` when the user `PATH` was empty.
+- Updated `pulldown-cmark`, `url` and `rustix` to versions without known advisories (`cargo audit` now runs in CI).
 - Fixed `fsr -v` so it prints the version again, as in the Node CLI; `-V` and `--version` still work.
 - Restored `fsr completion install` and `uninstall`, which add or remove fsr's completions in your shell config (`--shell` picks the shell, `--force` reinstalls), plus `status` and `generate`. `fsr completion <shell>` still prints that shell's script.
 - Fixed bare `fsr completion` and the `completion` item in the `fsr` menu failing; in a terminal they now offer to install completions for your shell (`fsr completion --yes` skips the prompt).
