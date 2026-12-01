@@ -43,14 +43,48 @@ enum Cmd {
     List {
         #[arg(long)]
         plain: bool,
+        /// Print the tasks as JSON (name, category, script, heading line)
+        #[arg(long)]
+        json: bool,
     },
     /// Choose a script from package.json and run it with yarn
     Scripts {
         #[arg(long)]
         plain: bool,
     },
-    /// Run a specific task by name
-    Run { task: String },
+    /// Run a specific task by name (extra args go to single-line tasks)
+    Run {
+        task: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Turn package.json scripts into fscripts.md (and optionally point the scripts at fsr)
+    Init {
+        /// Don't ask; only do what the flags say
+        #[arg(short, long)]
+        yes: bool,
+        /// Rewrite package.json scripts to `fsr run <name>` (lifecycle scripts are kept)
+        #[arg(long)]
+        shims: bool,
+        /// Don't add the "Run these tasks with fsr" footer
+        #[arg(long)]
+        no_footer: bool,
+        /// Add a "tasks: fscripts.md" badge to the README
+        #[arg(long)]
+        badge: bool,
+        /// Add fscr to devDependencies
+        #[arg(long)]
+        dev_dep: bool,
+    },
+    /// Add package.json scripts that fscripts.md is missing (--check: exit 1 instead, for CI)
+    Sync {
+        #[arg(long)]
+        check: bool,
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Serve fscripts.md tasks to AI agents over MCP (stdio)
+    Mcp,
     /// Run a set of tasks sequentially (stops at the first failure)
     #[command(name = "run-s")]
     RunS { tasks: Vec<String> },
@@ -247,8 +281,12 @@ fn real_main() -> Result<i32> {
     let mut pre_host: Option<Result<Option<fsr::plugins::Host>>> = None;
     let cmd = match cli.cmd {
         Some(c) => c,
-        None if !tty() => Cmd::List { plain: true },
+        None if !tty() => Cmd::List {
+            plain: true,
+            json: false,
+        },
         None => match {
+            fsr::adopt::nudge::maybe_nudge(&cwd, &cache);
             let h = fsr::plugins::Host::start(&cwd);
             let listing = match &h {
                 Ok(Some(h)) => h.listing.clone(),
@@ -277,7 +315,10 @@ fn real_main() -> Result<i32> {
             }
             Some("start") => Cmd::Start,
             Some("scripts") => Cmd::Scripts { plain: false },
-            Some("list" | "run") => Cmd::List { plain: false },
+            Some("list" | "run") => Cmd::List {
+                plain: false,
+                json: false,
+            },
             Some("upgrade") => Cmd::Upgrade,
             Some("bump") => Cmd::Bump {
                 kind: None,
@@ -417,7 +458,18 @@ fn real_main() -> Result<i32> {
             Ok(0)
         }
         Cmd::Start => pick_and_run(true),
-        Cmd::List { plain } if !plain && tty() => pick_and_run(false),
+        Cmd::List { json: true, .. } => {
+            let file = cwd.join("fscripts.md");
+            let md = std::fs::read_to_string(&file).context("No fscripts.md file found")?;
+            let all = parse::parse(parse::strip_toc(&md)).all_tasks;
+            let mut v = fsr::adopt::listing::tasks_json(&file, &md, &all);
+            if let (Some(e), Some(items)) = (&profile, v["tasks"].as_array_mut()) {
+                items.retain(|t| t["env"].as_str() == Some(e.as_str()));
+            }
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            Ok(0)
+        }
+        Cmd::List { plain, .. } if !plain && tty() => pick_and_run(false),
         Cmd::List { .. } => {
             for c in &load()?.categories {
                 println!("# {}", c.name);
@@ -456,7 +508,30 @@ fn real_main() -> Result<i32> {
             };
             runner::run_one(&[t], &name, &opts, &sig)
         }
-        Cmd::Run { task } => runner::run_one(&load()?.all_tasks, &task, &opts, &sig),
+        Cmd::Run { task, args } => {
+            let tasks = load()?.all_tasks;
+            let t = runner::with_args(runner::find(&tasks, &task)?, &args)?;
+            runner::run_one(&[t], &task, &opts, &sig)
+        }
+        Cmd::Init {
+            yes,
+            shims,
+            no_footer,
+            badge,
+            dev_dep,
+        } => fsr::adopt::cmd_init(
+            &cwd,
+            &fsr::adopt::InitOpts {
+                yes,
+                shims,
+                no_footer,
+                badge,
+                dev_dep,
+            },
+            tty(),
+        ),
+        Cmd::Sync { check, yes } => fsr::adopt::cmd_sync(&cwd, check, yes, tty()),
+        Cmd::Mcp => fsr::mcp::cmd_mcp(&cwd),
         Cmd::RunS { tasks } => runner::run_sequence(&load()?.all_tasks, &tasks, &opts, &sig),
         Cmd::RunP { tasks } => runner::run_parallel(&load()?.all_tasks, &tasks, &opts, &sig),
         Cmd::Branch => release::cmd_branch(&cwd).map(|_| 0),

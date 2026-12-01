@@ -77,7 +77,7 @@ pub fn command_line(script: &Script, self_exe: &Path) -> String {
     join(&script.kind, full).trim().to_string()
 }
 
-fn shell_quote(s: &str) -> String {
+pub fn shell_quote(s: &str) -> String {
     if s.chars()
         .all(|c| c.is_ascii_alphanumeric() || "/._-+:".contains(c))
     {
@@ -334,11 +334,45 @@ pub fn wait_all(
     first_fail.unwrap_or(0)
 }
 
-fn find<'a>(tasks: &'a [Task], name: &str) -> Result<&'a Task> {
+pub fn find<'a>(tasks: &'a [Task], name: &str) -> Result<&'a Task> {
     tasks
         .iter()
         .find(|t| t.name == name)
         .with_context(|| format!("Task not found: {name}"))
+}
+
+/// Quote one argument for the task shell: `sh` on unix, `cmd /C` on Windows.
+fn quote_arg(a: &str) -> String {
+    if !cfg!(windows) {
+        return shell_quote(a);
+    }
+    if !a.is_empty()
+        && !a
+            .chars()
+            .any(|c| c.is_whitespace() || "\"&|<>^%".contains(c))
+    {
+        return a.to_string();
+    }
+    format!("\"{}\"", a.replace('"', "\"\""))
+}
+
+/// `task` with extra CLI args appended (`fsr run dev --port 3`, `npm run dev -- --port 3`).
+/// Only single-line shell tasks can take them.
+pub fn with_args(task: &Task, args: &[String]) -> Result<Task> {
+    if args.is_empty() {
+        return Ok(task.clone());
+    }
+    if task.lang.as_deref() == Some("javascript") || task.script.trim().contains('\n') {
+        bail!(
+            "extra arguments only work with single-line shell tasks; `{}` is not one",
+            task.name
+        );
+    }
+    let quoted: Vec<String> = args.iter().map(|a| quote_arg(a)).collect();
+    Ok(Task {
+        script: format!("{} {}", task.script.trim(), quoted.join(" ")),
+        ..task.clone()
+    })
 }
 
 pub fn run_one(tasks: &[Task], name: &str, opts: &RunOpts, sig: &AtomicUsize) -> Result<i32> {
@@ -401,6 +435,26 @@ pub fn run_parallel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extra_args_are_quoted_and_single_line_only() {
+        let t = Task {
+            name: "dev".into(),
+            script: "next dev".into(),
+            lang: Some("bash".into()),
+            ..Default::default()
+        };
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            with_args(&t, &a(&["--port", "3 0"])).unwrap().script,
+            "next dev --port '3 0'"
+        );
+        assert_eq!(with_args(&t, &[]).unwrap().script, "next dev");
+        let multi = Task {
+            script: "a\nb".into(),
+            ..t.clone()
+        };
+        assert!(with_args(&multi, &a(&["x"])).is_err());
+    }
     #[test]
     fn command_line_rules() {
         let me = Path::new("/usr/bin/fsr");

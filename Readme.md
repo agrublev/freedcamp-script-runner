@@ -146,6 +146,10 @@ Real Node.js. Executed directly. Documented inline. No extra files. 💥
 | 🔗 `fsr run-s t1 t2` | run tasks sequentially, one after another                           |
 | ⚡ `fsr run-p t1 t2` | run tasks in parallel, at the same time                             |
 | ✨ `fsr generate`    | import `package.json` scripts → `fscripts.md`                       |
+| 🪄 `fsr init`        | convert `package.json` scripts → `fscripts.md` (`--shims` points them at fsr, `--badge`; `--dev-dep` once the native `fscr` is on npm) |
+| 🔁 `fsr sync`        | add new `package.json` scripts to `fscripts.md` (`--check` fails CI when some are missing) |
+| 🧾 `fsr list --json` | tasks as JSON (category, script, heading line) for editors and tools |
+| 🛰️ `fsr mcp`         | MCP server: AI agents list and run your tasks (`list_tasks`, `run_task`) |
 | 📋 `fsr toc`         | generate / update Table of Contents in `fscripts.md`                |
 | 📂 `fsr toc-file`    | pick any `.md` file (interactive picker) and generate its TOC        |
 | 📦 `fsr scripts`     | interactive picker for `package.json` scripts only                  |
@@ -326,6 +330,19 @@ fsr toc-file
 Only `.md` files are accepted — pick anything else and the picker re-opens until you choose a markdown file (or cancel). 📂
 
 Both commands are also available straight from the bare `fsr` interactive picker.
+
+---
+
+## 🧲 bring a package.json project over
+
+```bash
+fsr init --shims   # fscripts.md from your scripts; `npm run dev` now runs `fsr run dev`
+fsr sync --check   # in CI: fail when a new package.json script isn't in fscripts.md
+```
+
+- Shims skip npm lifecycle scripts (`prepare`, `postinstall`, `pre*`/`post*` hooks), so `npm install` keeps working on machines without fsr.
+- Bare `fsr` offers the same conversion once per repo. Answer "Never" to silence it; `CI=1` or `FSR_NO_NUDGE=1` turns it off.
+- Extras live in [`integrations/`](integrations) (GitHub Action, Yarn plugin, devcontainer feature, Claude Code plugin, Cursor rule, Turborepo/Nx generators), [`editors/vscode`](editors/vscode) and [`packaging/`](packaging) (Homebrew, Scoop, winget, AUR, Nix).
 
 ---
 

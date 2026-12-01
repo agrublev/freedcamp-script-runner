@@ -23,7 +23,8 @@ ratatui = "0.30.2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls", "system-proxy"] }
 rpassword = "7.5.4"
 scrypt = { version = "0.11", default-features = false }
-serde_json = "1.0.154"
+serde = "1"
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 sha2 = { version = "0.10", default-features = false }
 tempfile = "3.27.0"
 unicode-width = "0.2.2"
