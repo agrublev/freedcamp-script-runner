@@ -1,0 +1,162 @@
+name: Setup fsr
+description: Install the fsr task runner (fscripts.md) from GitHub Releases, verify its SHA-256, cache it and add it to PATH.
+author: agrublev
+branding:
+  icon: terminal
+  color: green
+
+inputs:
+  version:
+    description: 'fsr release to install, e.g. "v7.7.4" or "7.7.4". Default: latest.'
+    required: false
+    default: latest
+  check-sync:
+    description: 'Run "fsr sync --check" and fail when package.json scripts are missing from fscripts.md.'
+    required: false
+    default: 'false'
+  doctor:
+    description: 'Run "fsr doctor" after install.'
+    required: false
+    default: 'false'
+  working-directory:
+    description: 'Folder that holds fscripts.md (for check-sync and doctor).'
+    required: false
+    default: '.'
+
+outputs:
+  version:
+    description: The release tag that was installed (e.g. v7.7.4).
+    value: ${{ steps.resolve.outputs.tag }}
+  cache-hit:
+    description: '"true" when the binary came from the cache.'
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve release and platform
+      id: resolve
+      shell: bash
+      env:
+        FSR_WANT: ${{ inputs.version }}
+      run: |
+        set -eu
+        repo="agrublev/freedcamp-script-runner"
+        case "$RUNNER_OS" in
+          Linux) os=linux ;;
+          macOS) os=macos ;;
+          Windows) os=windows ;;
+          *) echo "::error::unsupported runner OS $RUNNER_OS"; exit 1 ;;
+        esac
+        case "$RUNNER_ARCH" in
+          X64) arch=x64 ;;
+          ARM64) arch=arm64 ;;
+          *) echo "::error::unsupported runner arch $RUNNER_ARCH"; exit 1 ;;
+        esac
+        want="${FSR_WANT:-latest}"
+        if [ "$want" = latest ]; then
+          # /releases/latest redirects to /releases/tag/<tag>; no API token or rate limit.
+          url="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")"
+          tag="${url##*/}"
+        else
+          case "$want" in v*) tag="$want" ;; *) tag="v$want" ;; esac
+        fi
+        case "$tag" in
+          v[0-9]*) ;;
+          *) echo "::error::could not resolve an fsr release tag (got '$tag')"; exit 1 ;;
+        esac
+        dir="$RUNNER_TEMP/fsr-bin/$tag"
+        if [ "$os" = windows ]; then
+          dir="$(cygpath -w "$dir" 2>/dev/null || echo "$dir")"
+        fi
+        {
+          echo "tag=$tag"
+          echo "name=fsr-$os-$arch"
+          echo "base=https://github.com/$repo/releases/download/$tag"
+          echo "dir=$dir"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore fsr cache
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.resolve.outputs.dir }}
+        key: fsr-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.tag }}
+
+    - name: Download and verify fsr (Linux, macOS)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+      shell: bash
+      env:
+        FSR_NAME: ${{ steps.resolve.outputs.name }}
+        FSR_BASE: ${{ steps.resolve.outputs.base }}
+        FSR_DIR: ${{ steps.resolve.outputs.dir }}
+      run: |
+        set -eu
+        tmp="$(mktemp -d)"
+        curl -fsSL "$FSR_BASE/$FSR_NAME.tar.gz" -o "$tmp/$FSR_NAME.tar.gz"
+        curl -fsSL "$FSR_BASE/$FSR_NAME.tar.gz.sha256" -o "$tmp/sum"
+        want="$(cut -d' ' -f1 < "$tmp/sum" | tr 'A-F' 'a-f')"
+        if command -v sha256sum >/dev/null 2>&1; then
+          got="$(sha256sum "$tmp/$FSR_NAME.tar.gz" | cut -d' ' -f1)"
+        else
+          got="$(shasum -a 256 "$tmp/$FSR_NAME.tar.gz" | cut -d' ' -f1)"
+        fi
+        if [ "$want" != "$got" ]; then
+          echo "::error::SHA-256 mismatch for $FSR_NAME.tar.gz (expected $want, got $got)"
+          exit 1
+        fi
+        tar -xzf "$tmp/$FSR_NAME.tar.gz" -C "$tmp"
+        mkdir -p "$FSR_DIR"
+        install -m 755 "$tmp/$FSR_NAME/fsr" "$FSR_DIR/fsr"
+        rm -rf "$tmp"
+
+    - name: Download and verify fsr (Windows)
+      if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        FSR_NAME: ${{ steps.resolve.outputs.name }}
+        FSR_BASE: ${{ steps.resolve.outputs.base }}
+        FSR_DIR: ${{ steps.resolve.outputs.dir }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $tmp = Join-Path $env:RUNNER_TEMP ("fsr-dl-" + [guid]::NewGuid())
+        New-Item -ItemType Directory $tmp | Out-Null
+        $zip = Join-Path $tmp "$($env:FSR_NAME).zip"
+        $sumFile = "$zip.sha256"
+        Invoke-WebRequest "$($env:FSR_BASE)/$($env:FSR_NAME).zip" -OutFile $zip -UseBasicParsing
+        Invoke-WebRequest "$($env:FSR_BASE)/$($env:FSR_NAME).zip.sha256" -OutFile $sumFile -UseBasicParsing
+        $want = ((Get-Content $sumFile -Raw).Trim() -split '\s+')[0].ToLower()
+        $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+        if ($want -ne $got) { throw "SHA-256 mismatch for $($env:FSR_NAME).zip (expected $want, got $got)" }
+        Expand-Archive $zip -DestinationPath $tmp -Force
+        New-Item -ItemType Directory -Force $env:FSR_DIR | Out-Null
+        Copy-Item (Join-Path $tmp 'fsr.exe') (Join-Path $env:FSR_DIR 'fsr.exe') -Force
+        Remove-Item $tmp -Recurse -Force
+
+    - name: Add fsr to PATH
+      shell: bash
+      env:
+        FSR_DIR: ${{ steps.resolve.outputs.dir }}
+      run: echo "$FSR_DIR" >> "$GITHUB_PATH"
+
+    - name: Print fsr version
+      shell: bash
+      env:
+        FSR_DIR: ${{ steps.resolve.outputs.dir }}
+      run: PATH="$FSR_DIR:$PATH" fsr --version
+
+    - name: Check fscripts.md is in sync with package.json
+      if: inputs.check-sync == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FSR_DIR: ${{ steps.resolve.outputs.dir }}
+      run: PATH="$FSR_DIR:$PATH" fsr sync --check
+
+    - name: Run fsr doctor
+      if: inputs.doctor == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        FSR_DIR: ${{ steps.resolve.outputs.dir }}
+      run: PATH="$FSR_DIR:$PATH" fsr doctor

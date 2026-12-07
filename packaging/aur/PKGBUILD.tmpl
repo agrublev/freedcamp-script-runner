@@ -1,0 +1,20 @@
+# Maintainer: Angel Grablev <agrublev@gmail.com>
+pkgname=fsr-bin
+pkgver={{VERSION}}
+pkgrel=1
+pkgdesc="Runs the scripts documented in fscripts.md"
+arch=('x86_64' 'aarch64')
+url="https://github.com/agrublev/freedcamp-script-runner"
+license=('MIT')
+provides=('fsr')
+conflicts=('fsr')
+_base="$url/releases/download/v$pkgver"
+source_x86_64=("fsr-$pkgver-x86_64.tar.gz::$_base/fsr-linux-x64.tar.gz")
+source_aarch64=("fsr-$pkgver-aarch64.tar.gz::$_base/fsr-linux-arm64.tar.gz")
+sha256sums_x86_64=('{{SHA_LINUX_X64}}')
+sha256sums_aarch64=('{{SHA_LINUX_ARM64}}')
+
+package() {
+  # Tarball layout: fsr-linux-<arch>/fsr
+  install -Dm755 "$srcdir"/fsr-linux-*/fsr "$pkgdir/usr/bin/fsr"
+}

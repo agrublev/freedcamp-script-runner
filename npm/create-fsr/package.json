@@ -1,0 +1,12 @@
+{
+  "name": "create-fsr",
+  "version": "0.0.0",
+  "description": "npm init fsr: set up fscripts.md with fsr",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/agrublev/freedcamp-script-runner.git" },
+  "homepage": "https://github.com/agrublev/freedcamp-script-runner",
+  "bin": { "create-fsr": "bin/create-fsr.js" },
+  "files": ["bin/create-fsr.js", "README.md"],
+  "engines": { "node": ">=18" },
+  "dependencies": { "fscr": "0.0.0" }
+}

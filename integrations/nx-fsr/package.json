@@ -1,0 +1,14 @@
+{
+  "name": "nx-fsr",
+  "version": "1.0.0",
+  "description": "Nx generator that adopts fsr: runs `fsr init --yes` to create fscripts.md from package.json scripts.",
+  "license": "MIT",
+  "repository": "https://github.com/agrublev/freedcamp-script-runner",
+  "keywords": ["nx", "nx-plugin", "generator", "fsr", "fscripts"],
+  "main": "./src/index.js",
+  "generators": "./generators.json",
+  "files": ["src", "generators.json", "README.md"],
+  "peerDependencies": {
+    "@nx/devkit": ">=17.0.0"
+  }
+}

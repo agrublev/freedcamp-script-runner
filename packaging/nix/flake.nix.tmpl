@@ -1,0 +1,47 @@
+{
+  description = "fsr: runs the scripts documented in fscripts.md";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+
+  outputs = { self, nixpkgs }:
+    let
+      version = "{{VERSION}}";
+      base = "https://github.com/agrublev/freedcamp-script-runner/releases/download/v${version}";
+      # Nix system -> release asset + SRI hash of the tarball.
+      assets = {
+        x86_64-linux = { name = "fsr-linux-x64"; hash = "{{SRI_LINUX_X64}}"; };
+        aarch64-linux = { name = "fsr-linux-arm64"; hash = "{{SRI_LINUX_ARM64}}"; };
+        x86_64-darwin = { name = "fsr-macos-x64"; hash = "{{SRI_MACOS_X64}}"; };
+        aarch64-darwin = { name = "fsr-macos-arm64"; hash = "{{SRI_MACOS_ARM64}}"; };
+      };
+      systems = builtins.attrNames assets;
+      forAll = f: nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
+    in {
+      packages = forAll (system: pkgs:
+        let a = assets.${system}; in {
+          default = pkgs.stdenvNoCC.mkDerivation {
+            pname = "fsr";
+            inherit version;
+            src = pkgs.fetchurl {
+              url = "${base}/${a.name}.tar.gz";
+              hash = a.hash;
+            };
+            sourceRoot = a.name;
+            # Linux builds are static musl; no patching needed.
+            dontBuild = true;
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 fsr $out/bin/fsr
+              runHook postInstall
+            '';
+            meta = {
+              description = "Runs the scripts documented in fscripts.md";
+              homepage = "https://github.com/agrublev/freedcamp-script-runner";
+              license = pkgs.lib.licenses.mit;
+              mainProgram = "fsr";
+              platforms = systems;
+            };
+          };
+        });
+    };
+}

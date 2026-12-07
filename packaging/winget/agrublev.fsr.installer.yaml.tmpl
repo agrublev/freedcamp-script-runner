@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: agrublev.fsr
+PackageVersion: {{VERSION}}
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: fsr.exe
+    PortableCommandAlias: fsr
+ReleaseDate: {{DATE}}
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-windows-x64.zip
+    InstallerSha256: {{SHA_UPPER_WINDOWS_X64}}
+  - Architecture: arm64
+    InstallerUrl: https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-windows-arm64.zip
+    InstallerSha256: {{SHA_UPPER_WINDOWS_ARM64}}
+ManifestType: installer
+ManifestVersion: 1.6.0

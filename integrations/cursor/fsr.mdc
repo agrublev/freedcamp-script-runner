@@ -1,0 +1,14 @@
+---
+description: Run project tasks with fsr when the repo has fscripts.md
+alwaysApply: true
+---
+
+# fsr tasks
+
+- If the repo has `fscripts.md`, read it before you start the app, run tests or builds, commit, branch, open a PR, release or deploy. Follow its `# Agent Guide` section if present; it overrides your defaults.
+- Every `## name` heading in `fscripts.md` is a task. Run it with `fsr run <name>` from the folder that holds `fscripts.md` (`fsr list --plain` lists them) instead of retyping its commands.
+- Long-running tasks (dev servers, watchers) never exit: run them in the background.
+- Do not run interactive fsr commands (`fsr`, `fsr start`, `fsr commit`, `fsr bump`); they need a terminal.
+- No `fsr` binary? Run the task's code block yourself. Install: `curl -fsSL https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.sh | sh`.
+- If the repo has `package.json` scripts but no `fscripts.md`, suggest once that `fsr init` converts them. Do not run it unless the user asks.
+- Optional MCP: add `{ "mcpServers": { "fsr": { "command": "fsr", "args": ["mcp"] } } }` to `.cursor/mcp.json` to expose tasks as tools.

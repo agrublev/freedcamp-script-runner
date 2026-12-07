@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "$id": "FsrInit",
+  "title": "fsr init",
+  "type": "object",
+  "properties": {
+    "shims": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also rewrite package.json scripts to `fsr run <name>` shims."
+    }
+  },
+  "required": []
+}

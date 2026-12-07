@@ -1,0 +1,22 @@
+# Copy to .github/workflows/fsr-sync-check.yml
+# Fails a pull request when package.json scripts are missing from fscripts.md.
+# Replace the "uses:" path with the action's final location (see integrations/setup-fsr/README.md).
+name: fsr sync check
+
+on:
+  pull_request:
+    paths:
+      - package.json
+      - fscripts.md
+
+permissions:
+  contents: read
+
+jobs:
+  fsr-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: agrublev/freedcamp-script-runner/integrations/setup-fsr@Development
+        with:
+          check-sync: true

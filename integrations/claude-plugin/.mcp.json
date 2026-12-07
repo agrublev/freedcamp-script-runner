@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fsr": {
+      "command": "fsr",
+      "args": ["mcp"]
+    }
+  }
+}

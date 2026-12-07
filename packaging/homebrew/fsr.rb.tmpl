@@ -1,0 +1,37 @@
+class Fsr < Formula
+  desc "Runs the scripts documented in fscripts.md"
+  homepage "https://github.com/agrublev/freedcamp-script-runner"
+  version "{{VERSION}}"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-macos-arm64.tar.gz"
+      sha256 "{{SHA_MACOS_ARM64}}"
+    end
+    on_intel do
+      url "https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-macos-x64.tar.gz"
+      sha256 "{{SHA_MACOS_X64}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-linux-arm64.tar.gz"
+      sha256 "{{SHA_LINUX_ARM64}}"
+    end
+    on_intel do
+      url "https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-linux-x64.tar.gz"
+      sha256 "{{SHA_LINUX_X64}}"
+    end
+  end
+
+  def install
+    # The tarball holds fsr-<name>/fsr; Homebrew strips the single top-level dir.
+    bin.install "fsr"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/fsr -v")
+  end
+end
