@@ -136,6 +136,41 @@ fn install_wires_the_agents_and_is_idempotent() {
 }
 
 #[test]
+fn agents_md_teaches_fsr_and_the_package_json_offer() {
+    let d = project();
+    let p = d.path();
+    assert_eq!(fsr(p, &["agents", "install", "--no-hook"]).0, 0);
+    let a = read(p, "AGENTS.md").unwrap();
+    for part in [
+        "`fsr run-s <a> <b>`",
+        "`fsr run-p <a> <b>`",
+        "`--env <name>`",
+        "`fsr toc`",
+        "`fsr doctor --json`",
+        "**Offer to move `package.json` scripts.**",
+        "Offer once per conversation, not again after a no",
+        "never move one unasked",
+        "`FSR_SECRET`",
+        "`fsr self-update --yes`",
+        "`postinstall`",
+    ] {
+        assert!(a.contains(part), "missing {part}: {a}");
+    }
+    // Every command the block names must exist in this build.
+    let named: Vec<&str> = a
+        .split("`fsr ")
+        .skip(1)
+        .filter_map(|s| s.split([' ', '`']).next())
+        .filter(|c| c.starts_with(|ch: char| ch.is_ascii_lowercase()))
+        .collect();
+    assert!(named.len() > 10, "{named:?}");
+    for cmd in named {
+        let (code, _, err) = fsr(p, &["help", cmd]);
+        assert_eq!(code, 0, "`fsr {cmd}` is not a command: {err}");
+    }
+}
+
+#[test]
 fn summary_text_and_hook_json() {
     let d = project();
     let p = d.path();

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added `fsr agents`: coding agents (Claude Code, Codex, Grok, Gemini, Cursor, Copilot…) now read `fscripts.md`, so you can ask them to "start the app", "run the tests" or "release" and they run the right task, following your team's rules.
   - `fsr agents install` adds an `# Agent Guide` section to `fscripts.md` (commit style, a branch per feature, pull-request rules, which task answers which request). It points `AGENTS.md` and `CLAUDE.md` at it (and `GEMINI.md` with `--gemini`).
+  - The `AGENTS.md` block teaches agents to run tasks in sequence, in parallel or per environment, to add tasks, and which commands need your OK or a terminal. When a script lands in `package.json`, they offer once to move it into `fscripts.md` and never move it unasked. Run `fsr agents install` again to update an existing block.
   - Agents open with a quick summary of `fscripts.md`. Claude Code shows it the moment a session starts, through a SessionStart hook in `.claude/settings.json` (`--no-hook` to skip). Other agents put it at the top of their first reply.
   - `fsr agents install --global` puts only the hook in your Claude Code user settings (`~/.claude/settings.json`), so every project with an `fscripts.md` shows the summary. A project's own hook takes precedence, so it never shows twice.
   - `fsr agents status` shows what is set up without changing anything. `fsr agents summary` prints the summary. `fsr agents uninstall` removes only what fsr wrote.
@@ -39,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `init`, `sync` and `mcp` are now built-in commands. A task with one of those names still runs with `fsr run <name>`.
 - `fsr run <task> -- …` passes everything after `--` to the task, including `--env`, `--prod` and `--dev`. Without `--`, those flags still select an environment profile.
 - JSON edits now keep key order. `fsr agents install` no longer sorts the keys of `.claude/settings.json`, and `fsr init` also keeps `package.json`'s indentation.
+- The website now shows the macOS/Linux and Windows install commands instead of download buttons that linked to GitHub. The footer "Downloads" link is now "Install" and jumps to those commands.
+- The website shows v7.7.4, and its `llms.txt` now describes `fsr agents`.
 - `fsr publish` is now an alias of `fsr deploy` (Surge), as in the Node CLI. Publishing a package to npm moved to `fsr npm-publish`.
 - `fsr doctor --json` now prints an object with `passed`, `summary` and `results`, as the Node CLI did, instead of a bare array. Each result keeps its `name` id and adds `label` and `details`.
 - `scripts/release.sh` now turns the `## [Unreleased]` notes in `CHANGELOG.md` into the new version's dated section.

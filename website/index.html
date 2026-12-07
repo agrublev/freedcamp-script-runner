@@ -69,7 +69,7 @@
                 },
                 "installUrl": "https://github.com/agrublev/freedcamp-script-runner/releases/latest",
                 "downloadUrl": "https://github.com/agrublev/freedcamp-script-runner/releases/latest",
-                "softwareVersion": "7.7.3",
+                "softwareVersion": "7.7.4",
                 "license": "https://opensource.org/licenses/MIT",
                 "author": {
                     "@type": "Organization",
@@ -293,7 +293,7 @@
             <header class="hero" aria-label="fsr — Freedcamp Script Runner hero">
                 <div class="hero__copy">
                     <div class="hero__badge">
-                        <span class="hero__badge-cmd">v7.7.3 · Rust native</span>
+                        <span class="hero__badge-cmd">v7.7.4 · Rust native</span>
                         <span class="hero__badge-dot"></span>
                         <span class="hero__badge-label">free &amp; open source</span>
                     </div>
@@ -312,15 +312,13 @@
                         <strong class="hero__desc-strong">fsr</strong> puts them in the same file
                         &mdash; so they can never drift apart again.
                     </p>
+                    <pre
+                        class="code-block--cta code-block--hero"
+                    ><span class="code-block__line"><span style="color:#6b6c75;"># macOS / Linux</span></span>
+<span class="code-block__line"><span class="code-block__prompt">$</span> curl -fsSL https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.sh | sh</span>
+<span class="code-block__line"><span style="color:#6b6c75;"># Windows PowerShell</span></span>
+<span class="code-block__line"><span class="code-block__prompt">&gt;</span> irm https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.ps1 | iex</span></pre>
                     <div class="hero__actions">
-                        <a
-                            href="https://github.com/agrublev/freedcamp-script-runner/releases/latest"
-                            class="hero__btn-primary"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            <span>Download fsr</span>
-                        </a>
                         <a
                             href="https://github.com/agrublev/freedcamp-script-runner"
                             class="hero__btn-secondary"
@@ -727,7 +725,7 @@
                                 <span class="step-card__emoji">✨</span>
                             </div>
                             <div class="step-card__cmd">curl …/install.sh | sh</div>
-                            <p class="step-card__desc">Install a verified native binary. Windows has its own PowerShell command below.</p>
+                            <p class="step-card__desc">Install a verified native binary. Windows has its own PowerShell command, shown at the top of this page.</p>
                         </div>
                         <div class="step-card">
                             <div class="step-card__header">
@@ -1048,24 +1046,21 @@ console.<span style="color:#60a5fa;">log</span>(<span style="color:var(--accent,
             </section>
 
             <!-- ===== FINAL CTA ===== -->
-            <section class="cta-section" aria-label="Get started with fsr">
+            <section id="install" class="cta-section" aria-label="Get started with fsr">
                 <div class="cta-card">
                     <div class="cta-card__glow"></div>
                     <div class="cta-card__content">
                         <h2 class="cta-card__heading">Three commands. That&rsquo;s it. 🎯</h2>
                         <pre
                             class="code-block--cta"
-                        ><span style="color:var(--accent,#27AD60);">$</span> curl -fsSL https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.sh | sh<br/>
-<span style="color:var(--accent,#27AD60);">$</span> fsr generate    <span style="color:#6b6c75;"># import your existing scripts</span><br/>
-<span style="color:var(--accent,#27AD60);">$</span> fsr             <span style="color:#6b6c75;"># pick one and run it 🚀</span></pre>
+                        ><span class="code-block__line"><span style="color:#6b6c75;"># macOS / Linux</span></span>
+<span class="code-block__line"><span class="code-block__prompt">$</span> curl -fsSL https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.sh | sh</span>
+<span class="code-block__line"><span style="color:#6b6c75;"># Windows PowerShell</span></span>
+<span class="code-block__line"><span class="code-block__prompt">&gt;</span> irm https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Development/install.ps1 | iex</span>
+<span class="code-block__line"><span style="color:#6b6c75;"># then, in your project</span></span>
+<span class="code-block__line"><span class="code-block__prompt">$</span> fsr generate    <span style="color:#6b6c75;"># import your existing scripts</span></span>
+<span class="code-block__line"><span class="code-block__prompt">$</span> fsr             <span style="color:#6b6c75;"># pick one and run it 🚀</span></span></pre>
                         <div class="cta-card__actions">
-                            <a
-                                href="https://github.com/agrublev/freedcamp-script-runner/releases/latest"
-                                class="cta-card__btn-primary"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                >⬇️ Download fsr</a
-                            >
                             <a
                                 href="https://github.com/agrublev/freedcamp-script-runner"
                                 class="cta-card__btn-secondary"
@@ -1200,11 +1195,9 @@ console.<span style="color:#60a5fa;">log</span>(<span style="color:var(--accent,
                                 >GitHub</a
                             >
                             <a
-                                href="https://github.com/agrublev/freedcamp-script-runner/releases/latest"
+                                href="#install"
                                 class="footer__link"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                >Downloads</a
+                                >Install</a
                             >
                             <a
                                 href="https://github.com/agrublev/freedcamp-script-runner#readme"
