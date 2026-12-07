@@ -1,5 +1,6 @@
 //! fsr — Rust port of freedcamp-script-runner (the JS implementation was
 //! removed; `tests/support/encryption.mjs` is the only remaining JS original).
+pub mod adopt;
 pub mod agents;
 pub mod ai_commit;
 pub mod builtins;
@@ -11,6 +12,7 @@ pub mod encryption;
 pub mod env;
 pub mod fsutil;
 pub mod hash;
+pub mod mcp;
 pub mod parse;
 pub mod picker;
 pub mod plugins;

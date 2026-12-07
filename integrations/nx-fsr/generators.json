@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/schema",
+  "name": "nx-fsr",
+  "version": "1.0.0",
+  "generators": {
+    "init": {
+      "factory": "./src/generators/init/generator",
+      "schema": "./src/generators/init/schema.json",
+      "description": "Run `fsr init --yes` to convert package.json scripts into fscripts.md"
+    }
+  }
+}

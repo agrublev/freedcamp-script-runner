@@ -1,0 +1,15 @@
+{
+  "id": "fsr",
+  "version": "1.0.0",
+  "name": "fsr (fscripts.md task runner)",
+  "description": "Installs the fsr binary from GitHub Releases (SHA-256 verified).",
+  "documentationURL": "https://github.com/agrublev/freedcamp-script-runner",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "latest",
+      "proposals": ["latest"],
+      "description": "fsr release to install, e.g. v7.7.4 or 7.7.4 (default: latest)"
+    }
+  }
+}

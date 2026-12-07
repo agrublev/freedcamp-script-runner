@@ -17,7 +17,11 @@ pub fn get_env_arg(args: &[String]) -> (Option<String>, Vec<String>) {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
-        if a == "--prod" {
+        if a == "--" {
+            // Everything after `--` belongs to the task (`fsr run dev -- --prod`).
+            cleaned.extend(args[i..].iter().cloned());
+            break;
+        } else if a == "--prod" {
             env = Some("production".into());
         } else if a == "--dev" {
             env = Some("development".into());
@@ -45,6 +49,12 @@ mod tests {
     use super::*;
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+    #[test]
+    fn stops_at_double_dash() {
+        let (env, rest) = get_env_arg(&s(&["run", "x", "--dev", "--", "--prod", "-e", "y"]));
+        assert_eq!(env.as_deref(), Some("development"));
+        assert_eq!(rest, s(&["run", "x", "--", "--prod", "-e", "y"]));
     }
     #[test]
     fn parses_all_forms() {

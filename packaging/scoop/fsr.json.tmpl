@@ -1,0 +1,34 @@
+{
+    "version": "{{VERSION}}",
+    "description": "Runs the scripts documented in fscripts.md",
+    "homepage": "https://github.com/agrublev/freedcamp-script-runner",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-windows-x64.zip",
+            "hash": "{{SHA_WINDOWS_X64}}"
+        },
+        "arm64": {
+            "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v{{VERSION}}/fsr-windows-arm64.zip",
+            "hash": "{{SHA_WINDOWS_ARM64}}"
+        }
+    },
+    "bin": "fsr.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v$version/fsr-windows-x64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            },
+            "arm64": {
+                "url": "https://github.com/agrublev/freedcamp-script-runner/releases/download/v$version/fsr-windows-arm64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            }
+        }
+    }
+}

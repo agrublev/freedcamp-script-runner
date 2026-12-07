@@ -17,10 +17,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `fsr agents status` shows what is set up without changing anything. `fsr agents summary` prints the summary. `fsr agents uninstall` removes only what fsr wrote.
   - fsr edits only the text between its `<!-- fsr:agents -->` markers and its own hook entry. It never changes which tasks `fscripts.md` defines, never replaces symlinks, and keeps CRLF files CRLF.
 
+- Added `fsr init`: turns `package.json` scripts into a documented `fscripts.md`, or adds the ones it is missing. Options:
+  - `--shims` rewrites the scripts to `fsr run <name>`, so `npm run dev` still works. Lifecycle scripts (`prepare`, `postinstall`, `pre*`/`post*` hooks…) and tasks that call their own script are left alone.
+  - `--badge` adds a "tasks: fscripts.md" badge to the README. `--dev-dep` adds `fscr` to devDependencies.
+  - New files end with a "Run these tasks with fsr" footer (`--no-footer` to skip it).
+- Added `fsr sync`, which adds new `package.json` scripts to `fscripts.md`. `fsr sync --check` exits 1 when some are missing, for CI.
+- Bare `fsr` now offers to convert a repo's `package.json` scripts, or to add new ones. You can answer Yes, Not now or Never for this repo. It only asks on a terminal, and never when `CI` or `FSR_NO_NUDGE` is set.
+- Added `fsr list --json`: tasks with their category, script and heading line, for editors and tools.
+- Added `fsr mcp`, an MCP server over stdio. AI agents can list and run your tasks with the `list_tasks` and `run_task` tools.
+- `fsr run <task> [args…]` passes extra arguments to single-line shell tasks, so `npm run dev -- --port 3000` works through a shim.
+- The `fsr greet` shell greeting gives a one-time tip in folders with `package.json` scripts and no `fscripts.md`. Reinstall it with `fsr greet install --force`.
+- New ways to get fsr, which are built but not published yet:
+  - npm packages `fscr` (native binary per platform, no postinstall) and `create-fsr` (`npm init fsr`).
+  - A VS Code extension (`editors/vscode`).
+  - A `setup-fsr` GitHub Action, a Yarn plugin, a devcontainer feature, a Claude Code plugin, a Cursor rule, and Turborepo/Nx generators (`integrations/`).
+  - Homebrew, Scoop, winget, AUR and Nix manifests (`packaging/`).
+
 ### Changed
 
 - `# Agent Guide` in `fscripts.md` is now reserved for agent rules: it is no longer a category and its `##` headings are not tasks.
 - `fsr agents` is now a built-in command; a task named `agents` still runs with `fsr run agents`.
+- `init`, `sync` and `mcp` are now built-in commands. A task with one of those names still runs with `fsr run <name>`.
+- `fsr run <task> -- …` passes everything after `--` to the task, including `--env`, `--prod` and `--dev`. Without `--`, those flags still select an environment profile.
+- JSON edits now keep key order. `fsr agents install` no longer sorts the keys of `.claude/settings.json`, and `fsr init` also keeps `package.json`'s indentation.
 - The website now shows the macOS/Linux and Windows install commands instead of download buttons that linked to GitHub. The footer "Downloads" link is now "Install" and jumps to those commands.
 - The website shows v7.7.4, and its `llms.txt` now describes `fsr agents`.
 - `fsr publish` is now an alias of `fsr deploy` (Surge), as in the Node CLI. Publishing a package to npm moved to `fsr npm-publish`.

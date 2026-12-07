@@ -1,0 +1,44 @@
+{
+  "name": "fsr",
+  "displayName": "fsr: fscripts.md runner",
+  "description": "Run the tasks in your fscripts.md from CodeLens, the status bar, or VS Code tasks.",
+  "version": "0.1.0",
+  "publisher": "agrublev",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/agrublev/freedcamp-script-runner.git" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "keywords": ["fsr", "fscripts", "task runner", "markdown", "scripts"],
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:**/fscripts.md", "workspaceContains:package.json"],
+  "scripts": { "test": "node --test test/core.test.js" },
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Runs shell scripts from fscripts.md." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "fsr.convert", "title": "fsr: Convert package.json scripts to fscripts.md" },
+      { "command": "fsr.pickTask", "title": "fsr: Run Task..." },
+      { "command": "fsr.run", "title": "fsr: Run Task" },
+      { "command": "fsr.runInTerminal", "title": "fsr: Run Task in Terminal" }
+    ],
+    "configuration": {
+      "title": "fsr",
+      "properties": {
+        "fsr.path": {
+          "type": "string",
+          "default": "fsr",
+          "markdownDescription": "Path to the `fsr` executable. Looked up on PATH when not absolute."
+        }
+      }
+    },
+    "taskDefinitions": [
+      {
+        "type": "fsr",
+        "required": ["task"],
+        "properties": { "task": { "type": "string", "description": "Name of the fscripts.md task." } }
+      }
+    ]
+  }
+}

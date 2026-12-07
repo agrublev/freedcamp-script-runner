@@ -38,6 +38,8 @@ fsr                 # open the interactive picker, pick a script, run it
 - **Interactive encrypt/decrypt menu** — `fsr encryption` for guided interactive mode
 - **System doctor** — `fsr doctor` / `fsr doctor --fix` / `fsr doctor --verbose` diagnoses and auto-fixes environment problems
 - **AI-powered commits** — `fsr commit` stages and commits changes with AI-generated conventional commit messages
+- **Bring a package.json project over** — `fsr init` turns `package.json` scripts into `fscripts.md` (`--shims` points `npm run <x>` at `fsr run <x>`, skipping lifecycle scripts); `fsr sync` adds new scripts and `fsr sync --check` fails CI when some are missing
+- **Machine-readable** — `fsr list --json` lists tasks with their heading line for editors; `fsr mcp` is an MCP server so AI agents can list and run tasks
 - **AI agent setup** — `fsr agents install` makes Claude Code, Codex, Grok, Cursor, Copilot and other coding agents read `fscripts.md`: it adds an `# Agent Guide` section (commit style, branch and pull-request rules, which task to run for "start the app" or "release"), points `AGENTS.md` and `CLAUDE.md` at it, teaches agents to use fsr and to offer moving `package.json` scripts into `fscripts.md`, and adds a Claude Code SessionStart hook that shows a quick summary on open (`fsr agents status` / `summary` / `uninstall`); `fsr agents install --global` puts only that hook in your Claude Code user settings, for every project with an `fscripts.md`
 - **Auto Table of Contents** — `fsr toc`
 - **Version bump** — `fsr bump`

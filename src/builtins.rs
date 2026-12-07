@@ -231,6 +231,9 @@ _fscr_greet() {
     echo ""
     echo "\033[1;32m👋  fscripts.md found!\033[0m  Run \033[1;36mfsr\033[0m to launch the script runner."
     echo ""
+  elif [[ -f "package.json" && " $_FSCR_TIPPED " != *" $PWD "* ]] && grep -q '"scripts"' package.json 2>/dev/null; then
+    _FSCR_TIPPED="$_FSCR_TIPPED $PWD"
+    echo "\033[2m💡 package.json scripts here. Run \033[0;36mfsr init\033[2m to document them in fscripts.md.\033[0m"
   fi
 }
 chpwd_functions+=(_fscr_greet)
@@ -243,6 +246,9 @@ _fscr_greet() {
     echo ""
     echo -e "\033[1;32m👋  fscripts.md found!\033[0m  Run \033[1;36mfsr\033[0m to launch the script runner."
     echo ""
+  elif [[ -f "package.json" && " $_FSCR_TIPPED " != *" $PWD "* ]] && grep -q '"scripts"' package.json 2>/dev/null; then
+    _FSCR_TIPPED="$_FSCR_TIPPED $PWD"
+    echo -e "\033[2m💡 package.json scripts here. Run \033[0;36mfsr init\033[2m to document them in fscripts.md.\033[0m"
   fi
 }
 export PROMPT_COMMAND="_fscr_greet${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
@@ -495,6 +501,24 @@ mod tests {
                 .unwrap()
                 .contains("exit code 3")
         );
+    }
+    #[test]
+    fn greet_tip_shows_once_per_dir() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("package.json"), r#"{"scripts":{"a":"b"}}"#).unwrap();
+        for (sh, snippet) in [("bash", BASH_SNIPPET), ("zsh", ZSH_SNIPPET)] {
+            if which::which(sh).is_err() {
+                continue;
+            }
+            let script = format!("{snippet}\n_fscr_greet\n");
+            let out = std::process::Command::new(sh)
+                .args(["-c", &script])
+                .current_dir(d.path())
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(text.matches("fsr init").count(), 1, "{sh}: {text}");
+        }
     }
     #[test]
     fn strip_block_matches_js_regex() {

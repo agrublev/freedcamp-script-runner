@@ -1,0 +1,19 @@
+{
+  "name": "fscr",
+  "version": "0.0.0",
+  "description": "fsr: run the tasks in your fscripts.md (native binary, installed per platform)",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/agrublev/freedcamp-script-runner.git" },
+  "homepage": "https://github.com/agrublev/freedcamp-script-runner",
+  "bin": { "fsr": "bin/fsr.js", "fscr": "bin/fsr.js" },
+  "files": ["bin/fsr.js", "README.md"],
+  "engines": { "node": ">=18" },
+  "optionalDependencies": {
+    "fscr-darwin-arm64": "0.0.0",
+    "fscr-darwin-x64": "0.0.0",
+    "fscr-linux-arm64": "0.0.0",
+    "fscr-linux-x64": "0.0.0",
+    "fscr-win32-arm64": "0.0.0",
+    "fscr-win32-x64": "0.0.0"
+  }
+}

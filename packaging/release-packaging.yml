@@ -1,0 +1,63 @@
+# Opt-in snippet: copy to .github/workflows/release-packaging.yml to adopt.
+# After a GitHub Release is published, renders the templates against the real
+# .sha256 assets and pushes them to the Homebrew tap and Scoop bucket.
+#
+# Needs repo secret PACKAGING_PAT: a fine-grained PAT with "Contents: read/write"
+# on agrublev/homebrew-tap and agrublev/scoop-bucket.
+# Winget: first submission is manual (see docs); then WINGET_PAT (classic PAT,
+# public_repo) lets winget-releaser open the update PRs.
+name: Release packaging
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without v (e.g. 7.7.5)"
+        required: true
+
+jobs:
+  render-and-push:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.inputs.version || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Render templates from release checksums
+        run: |
+          V="${VERSION#v}"
+          echo "V=$V" >> "$GITHUB_ENV"
+          node scripts/packaging-render.mjs --version "$V" --fetch
+      - name: Push Homebrew formula
+        run: |
+          git clone "https://x-access-token:${{ secrets.PACKAGING_PAT }}@github.com/agrublev/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp packaging/dist/homebrew/fsr.rb tap/Formula/fsr.rb
+          cd tap
+          git config user.name "fsr-release-bot"; git config user.email "noreply@github.com"
+          git add Formula/fsr.rb
+          git diff --cached --quiet || { git commit -m "fsr $V"; git push; }
+      - name: Push Scoop manifest
+        run: |
+          git clone "https://x-access-token:${{ secrets.PACKAGING_PAT }}@github.com/agrublev/scoop-bucket.git" bucket
+          mkdir -p bucket/bucket
+          cp packaging/dist/scoop/fsr.json bucket/bucket/fsr.json
+          cd bucket
+          git config user.name "fsr-release-bot"; git config user.email "noreply@github.com"
+          git add bucket/fsr.json
+          git diff --cached --quiet || { git commit -m "fsr $V"; git push; }
+
+  winget:
+    # Only works after the first agrublev.fsr version was merged into microsoft/winget-pkgs by hand.
+    runs-on: windows-latest
+    if: github.event_name == 'release'
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: agrublev.fsr
+          installers-regex: 'fsr-windows-(x64|arm64)\.zip$'
+          token: ${{ secrets.WINGET_PAT }}

@@ -1,0 +1,11 @@
+{
+  "name": "fsr",
+  "displayName": "fsr (fscripts.md)",
+  "version": "1.0.0",
+  "description": "Run a repo's tasks with fsr when it has fscripts.md, and expose them to Claude as MCP tools.",
+  "author": { "name": "Angel Grablev" },
+  "homepage": "https://github.com/agrublev/freedcamp-script-runner",
+  "repository": "https://github.com/agrublev/freedcamp-script-runner",
+  "license": "MIT",
+  "keywords": ["fsr", "fscripts", "tasks", "scripts", "mcp"]
+}
