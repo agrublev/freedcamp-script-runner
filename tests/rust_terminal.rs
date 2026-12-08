@@ -149,10 +149,12 @@ fn panic_in_ui_restores_terminal() {
 
 #[test]
 fn decrypts_shipped_encrypt_json_fixture() {
-    // Password found by trying the obvious candidates (README/test strings);
-    // "test" decrypts it. Nothing documents it in the repo.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(root.join("encrypt.json.encrypted")).unwrap();
+    // The old-format (v1) `encrypt.json.encrypted` that shipped in the repo
+    // root until 7.7.11, kept as a fixture: files from old fsr must still
+    // decrypt. Its password is "test".
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rust_fixtures/encrypt_v1.json.encrypted");
+    let text = std::fs::read_to_string(&fixture).unwrap();
     let plain = fsr::crypto::decrypt(text.trim(), "test").unwrap();
     assert_eq!(
         std::str::from_utf8(&plain).unwrap(),
@@ -164,11 +166,7 @@ fn decrypts_shipped_encrypt_json_fixture() {
     );
     // CLI path with FSR_SECRET (non-interactive).
     let d = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        root.join("encrypt.json.encrypted"),
-        d.path().join("encrypt.json.encrypted"),
-    )
-    .unwrap();
+    std::fs::copy(&fixture, d.path().join("encrypt.json.encrypted")).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_fsr"))
         .args(["decrypt", "encrypt.json.encrypted", "-y"])
         .current_dir(d.path())

@@ -1,6 +1,8 @@
 //! TestBackend snapshot tests for the ratatui pickers. `tests/ui_snapshots/node/*`
 //! are text screens of the *Node/ink* pickers captured in a 100x30 pty
 //! (see /workspace/ui-compare/capture.py); the Rust render must match them.
+//! The one deliberate difference is the command menu footer, which adds the
+//! type-to-filter hints (`type`, `⇥`) that the Node menu does not have.
 use fsr::ui::autocomplete::{AcItem, AutoComplete};
 use fsr::ui::menu::{Menu, default_items};
 use fsr::ui::task_picker::{Kind, TaskPicker, build_main, filter_list, first_sel, next_sel};
@@ -283,4 +285,234 @@ fn new_picker_over_old_screen_leaves_no_stale_cells() {
             && !clean.contains("┌")
     );
     assert!(clean.contains("FSR Script Runner"));
+}
+
+// ---- command menu: type to filter ----
+
+fn menu_names(m: &Menu) -> Vec<String> {
+    m.filtered()
+        .iter()
+        .map(|&i| m.items[i].name.clone())
+        .collect()
+}
+
+fn selected(m: &Menu) -> Option<String> {
+    m.filtered().get(m.idx).map(|&i| m.items[i].name.clone())
+}
+
+fn type_str(m: &mut Menu, s: &str) {
+    for c in s.chars() {
+        assert_eq!(m.handle(Input::Char(c), area()), None);
+    }
+}
+
+fn typed(s: &str) -> Menu {
+    let mut m = Menu::new(default_items());
+    type_str(&mut m, s);
+    m
+}
+
+#[test]
+fn menu_typing_filters_and_enter_selects() {
+    let mut m = typed("enc");
+    assert_eq!(menu_names(&m), ["encryption"]);
+    assert_eq!(
+        m.handle(Input::Enter, area()),
+        Some(Some("encryption".into()))
+    );
+}
+
+#[test]
+fn menu_filters_by_description() {
+    let mut m = typed("diagnostics");
+    assert_eq!(menu_names(&m), ["doctor"]);
+    assert_eq!(m.handle(Input::Enter, area()), Some(Some("doctor".into())));
+}
+
+#[test]
+fn menu_fuzzy_only_query_finds_item() {
+    // "upgd" is not a substring of any name or message.
+    let mut m = typed("upgd");
+    assert_eq!(menu_names(&m)[0], "upgrade");
+    assert_eq!(m.handle(Input::Enter, area()), Some(Some("upgrade".into())));
+}
+
+#[test]
+fn menu_backspace_widens_and_reselects_first() {
+    let mut m = typed("run");
+    m.handle(Input::Down, area());
+    assert_ne!(m.idx, 0);
+    let narrow = menu_names(&m).len();
+    m.handle(Input::Char('-'), area());
+    assert!(menu_names(&m).len() < narrow);
+    m.handle(Input::Backspace, area());
+    assert_eq!(menu_names(&m).len(), narrow);
+    assert_eq!(m.idx, 0);
+    // Empty query: Backspace is a no-op and keeps the selection.
+    let mut e = Menu::new(default_items());
+    e.handle(Input::Down, area());
+    e.handle(Input::Down, area());
+    assert_eq!(e.handle(Input::Backspace, area()), None);
+    assert_eq!(e.query, "");
+    assert_eq!(e.idx, 2);
+    assert_eq!(e.filtered().len(), e.items.len());
+}
+
+#[test]
+fn menu_tab_completes_and_keeps_selection() {
+    let mut m = typed("run");
+    let first = selected(&m).unwrap();
+    assert_eq!(m.handle(Input::Tab, area()), None);
+    assert_eq!(m.query, first);
+    assert_eq!(selected(&m), Some(first));
+
+    let mut m = typed("run");
+    m.handle(Input::Down, area());
+    let second = selected(&m).unwrap();
+    m.handle(Input::Tab, area());
+    assert_eq!(m.query, second);
+    assert_eq!(selected(&m), Some(second));
+}
+
+#[test]
+fn menu_esc_clears_then_cancels() {
+    let mut m = typed("enc");
+    assert_eq!(m.handle(Input::Esc, area()), None);
+    assert_eq!(m.query, "");
+    assert_eq!(m.idx, 0);
+    assert_eq!(m.filtered().len(), m.items.len());
+    assert_eq!(m.handle(Input::Esc, area()), Some(None));
+    let mut m = typed("enc");
+    assert_eq!(m.handle(Input::CtrlC, area()), Some(None));
+}
+
+#[test]
+fn menu_no_matches() {
+    let mut m = typed("zzzqqq");
+    assert!(menu_names(&m).is_empty());
+    assert_eq!(m.handle(Input::Enter, area()), None);
+    let s = screen(&mut m);
+    assert!(s.contains("no matches"), "{s}");
+    assert!(!s.contains('╭') || s.matches('╭').count() == 1, "{s}");
+    assert!(!s.contains('┌'));
+    for i in [
+        Input::Down,
+        Input::Up,
+        Input::ScrollDown,
+        Input::ScrollUp,
+        Input::Tab,
+    ] {
+        assert_eq!(m.handle(i, area()), None);
+    }
+    assert_eq!(m.handle(Input::Click(5), area()), None);
+}
+
+#[test]
+fn menu_navigation_wraps_inside_filtered_list() {
+    let mut m = typed("run");
+    let n = menu_names(&m).len();
+    assert!(n >= 3);
+    m.handle(Input::Up, area());
+    assert_eq!(m.idx, n - 1);
+    m.handle(Input::Down, area());
+    assert_eq!(m.idx, 0);
+    m.handle(Input::ScrollUp, area());
+    assert_eq!(m.idx, n - 1);
+    m.handle(Input::ScrollDown, area());
+    assert_eq!(m.idx, 0);
+}
+
+#[test]
+fn menu_click_selects_filtered_item() {
+    let mut m = typed("run");
+    let names = menu_names(&m);
+    let want = names.iter().position(|n| n == "run-s").unwrap();
+    let scr = screen(&mut m);
+    let row = scr
+        .lines()
+        .position(|l| l.contains("│ run-s  "))
+        .expect("run-s box on screen") as u16;
+    assert!(want > 0);
+    assert_eq!(
+        m.handle(Input::Click(row), area()),
+        Some(Some("run-s".into()))
+    );
+}
+
+#[test]
+fn menu_header_shows_query_ghost_and_hint() {
+    let mut m = typed("enc");
+    let row2 = screen(&mut m).lines().nth(2).unwrap().to_string();
+    assert!(row2.contains("FSR Commands  › enc█ryption"), "{row2}");
+    assert!(row2.contains("Esc: clear"), "{row2}");
+    assert!(!row2.contains("Esc: cancel"));
+
+    let mut m = typed("diagnostics");
+    let row2 = screen(&mut m).lines().nth(2).unwrap().to_string();
+    assert!(row2.contains("› diagnostics█"), "{row2}");
+    assert!(!row2.contains("doctor"), "{row2}");
+
+    // case-insensitive prefix still ghosts
+    let mut m = typed("ENC");
+    let row2 = screen(&mut m).lines().nth(2).unwrap().to_string();
+    assert!(row2.contains("› ENC█ryption"), "{row2}");
+
+    let mut m = Menu::new(default_items());
+    let row2 = screen(&mut m).lines().nth(2).unwrap().to_string();
+    assert!(
+        row2.contains("Esc: cancel") && !row2.contains('›'),
+        "{row2}"
+    );
+}
+
+#[test]
+fn menu_footer_has_filter_hints() {
+    let mut m = Menu::new(default_items());
+    let s = screen(&mut m);
+    assert!(
+        s.contains("↑↓ navigate  ↵  select  type  filter  ⇥  complete  mouse  click"),
+        "{s}"
+    );
+}
+
+#[test]
+fn menu_filters_appended_plugin_items() {
+    use fsr::ui::menu::MenuItem;
+    let mut items = default_items();
+    items.push(MenuItem {
+        name: "plugin:deployment".into(),
+        message: "Deploy things".into(),
+    });
+    let mut m = Menu::new(items);
+    type_str(&mut m, "plugin:dep");
+    assert_eq!(menu_names(&m), ["plugin:deployment"]);
+    assert_eq!(
+        m.handle(Input::Enter, area()),
+        Some(Some("plugin:deployment".into()))
+    );
+}
+
+#[test]
+fn menu_renders_at_any_size_with_any_query() {
+    let long = "x".repeat(80);
+    let wide = "日本語🙂é".to_string();
+    for q in ["", "enc", long.as_str(), wide.as_str()] {
+        for (w, h) in [(1, 1), (10, 5), (24, 10), (30, 12), (100, 30), (200, 60)] {
+            let mut m = typed(q);
+            let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+            t.draw(|f| {
+                let a = f.area();
+                m.render(a, f.buffer_mut())
+            })
+            .unwrap();
+        }
+    }
+    // a query that matches long text and a ghost near the right edge
+    let mut m = typed("encryptio");
+    let mut t = Terminal::new(TestBackend::new(24, 10)).unwrap();
+    t.draw(|f| {
+        let a = f.area();
+        m.render(a, f.buffer_mut())
+    })
+    .unwrap();
 }

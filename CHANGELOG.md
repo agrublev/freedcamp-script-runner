@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The `fsr` command menu can now be filtered by typing, with Tab to complete and Esc to clear.
+
 ## [7.7.11] - 2026-12-08
 
 - `fsr encrypt` and `fsr encryption` now write the standard age format (scrypt work factor 18 + ChaCha20-Poly1305, authenticated). A wrong password or a changed file is always rejected, and `age -d` can decrypt the files without fsr.
