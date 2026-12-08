@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.7.5] - 2026-12-08
+
 ### Added
 
 - Added `fsr agents`: coding agents (Claude Code, Codex, Grok, Gemini, Cursor, Copilot…) now read `fscripts.md`, so you can ask them to "start the app", "run the tests" or "release" and they run the right task, following your team's rules.
