@@ -88,10 +88,66 @@ pub fn configured_paths(root: &Path, entry: &str) -> (PathBuf, PathBuf) {
     (dir.join(format!(".{name}")), dir.join(name))
 }
 
-/// `fsr encryption`: encrypt/decrypt every `package.json > fscripts.encryptedFiles`
-/// entry and make sure the plaintext paths are in `.gitignore`.
+/// What `fsr encryption` works on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Targets {
+    /// Every `package.json > fscripts.encryptedFiles` entry.
+    Configured,
+    /// One file chosen in the file picker.
+    PickOne,
+}
+
+/// Decide the targets: no configured files means the picker (or an error
+/// without a terminal); configured files on a terminal ask via `ask`.
+pub fn choose_targets(
+    files: &[String],
+    interactive: bool,
+    ask: impl FnOnce(&[String]) -> Result<Targets>,
+) -> Result<Targets> {
+    match (files.is_empty(), interactive) {
+        (true, true) => Ok(Targets::PickOne),
+        (true, false) => bail!(
+            "package.json has no fscripts.encryptedFiles: pass a file to `fsr encrypt <file>` / `fsr decrypt <file>`"
+        ),
+        (false, false) => Ok(Targets::Configured),
+        (false, true) => ask(files),
+    }
+}
+
+fn ask_targets(files: &[String]) -> Result<Targets> {
+    let all = format!("Files in package.json ({})", files.join(", "));
+    let i = dialoguer::Select::new()
+        .with_prompt("Which files?")
+        .items([all.as_str(), "Pick another file…"])
+        .default(0)
+        .interact()?;
+    Ok(if i == 0 {
+        Targets::Configured
+    } else {
+        Targets::PickOne
+    })
+}
+
+fn configured_files(root: &Path) -> Result<Vec<String>> {
+    let pkg_path = root.join("package.json");
+    if !pkg_path.exists() {
+        return Ok(Vec::new());
+    }
+    let pkg = fsutil::read_json(&pkg_path)?;
+    Ok(pkg["fscripts"]["encryptedFiles"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// `fsr encryption`: encrypt/decrypt the `package.json > fscripts.encryptedFiles`
+/// entries (adding the plaintext paths to `.gitignore`), or one picked file.
 pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result<()> {
-    let pass = get_pass()?;
+    use std::io::IsTerminal;
     let encrypt = match direction {
         Some("encrypt") => true,
         Some("decrypt") => false,
@@ -105,15 +161,32 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
                 == 0
         }
     };
-    let pkg = fsutil::read_json(&root.join("package.json"))?;
-    let files: Vec<String> = pkg["fscripts"]["encryptedFiles"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    let files = configured_files(root)?;
+    let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let interactive = tty && !yes;
+    // With no configured files, `--yes` on a terminal still opens the picker.
+    let targets = choose_targets(
+        &files,
+        interactive || (tty && files.is_empty()),
+        ask_targets,
+    )?;
+    if targets == Targets::PickOne {
+        let Some(file) = crate::picker::pick_file(root)? else {
+            println!("Cancelled — no file selected.");
+            return Ok(());
+        };
+        let pass = get_pass()?;
+        if encrypt {
+            let out = PathBuf::from(format!("{}.encrypted", file.display()));
+            if encrypt_file(&file, &out, &pass, yes)? {
+                eprintln!("\x1b[1;32mENCRYPTED FILE:\x1b[0m {}", out.display());
+            }
+        } else {
+            decrypt_file(&file, &decrypt_target(&file, None), &pass, yes)?;
+        }
+        return Ok(());
+    }
+    let pass = get_pass()?;
     let ig_path = root.join(".gitignore");
     let ignore = std::fs::read_to_string(&ig_path).unwrap_or_default();
     let ignored: Vec<&str> = ignore.lines().collect();
@@ -125,7 +198,9 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
         }
         let (enc, plain) = configured_paths(root, e);
         if encrypt {
-            encrypt_file(&plain, &enc, &pass, yes)?;
+            if encrypt_file(&plain, &enc, &pass, yes)? {
+                eprintln!("\x1b[1;32mENCRYPTED FILE:\x1b[0m {}", enc.display());
+            }
         } else {
             decrypt_file(&enc, &plain, &pass, yes)?;
         }
@@ -135,6 +210,54 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
         eprintln!("Added files to .gitignore:\n{to_add}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+    fn never(_: &[String]) -> Result<Targets> {
+        panic!("should not prompt")
+    }
+    #[test]
+    fn empty_list_picks_on_terminal() {
+        assert_eq!(choose_targets(&[], true, never).unwrap(), Targets::PickOne);
+    }
+    #[test]
+    fn empty_list_errors_without_terminal() {
+        let e = choose_targets(&[], false, never).unwrap_err();
+        assert!(e.to_string().contains("fsr encrypt <file>"));
+    }
+    #[test]
+    fn configured_list_without_terminal_uses_list() {
+        let f = vec!["config.json".to_string()];
+        assert_eq!(
+            choose_targets(&f, false, never).unwrap(),
+            Targets::Configured
+        );
+    }
+    #[test]
+    fn configured_list_on_terminal_asks() {
+        let f = vec!["config.json".to_string()];
+        let t = choose_targets(&f, true, |fs| {
+            assert_eq!(fs, ["config.json"]);
+            Ok(Targets::PickOne)
+        });
+        assert_eq!(t.unwrap(), Targets::PickOne);
+    }
+    #[test]
+    fn missing_package_json_is_empty_list() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(configured_files(d.path()).unwrap().is_empty());
+        std::fs::write(
+            d.path().join("package.json"),
+            r#"{"fscripts":{"encryptedFiles":["a.json","conf/b.json"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            configured_files(d.path()).unwrap(),
+            ["a.json", "conf/b.json"]
+        );
+    }
 }
 
 #[cfg(test)]
