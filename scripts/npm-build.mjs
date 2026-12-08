@@ -175,7 +175,13 @@ function main() {
   if (!o.publish) { console.log(`built ${dirs.length} packages in npm/dist (not published)`); return; }
   const tag = version.includes("-") ? ["--tag", "next"] : [];
   const prov = process.env.GITHUB_ACTIONS === "true" ? ["--provenance"] : [];
-  for (const dir of dirs) run("npm", ["publish", "--access", "public", ...tag, ...prov], { cwd: dir });
+  for (const dir of dirs) {
+    const name = readJson(path.join(dir, "package.json")).name;
+    // Skip versions already on npm so a failed release job can simply be re-run.
+    const seen = spawnSync("npm", ["view", `${name}@${version}`, "version"], { encoding: "utf8" });
+    if (seen.status === 0 && seen.stdout.trim() === version) { console.log(`skip ${name}@${version}: already published`); continue; }
+    run("npm", ["publish", "--access", "public", ...tag, ...prov], { cwd: dir });
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

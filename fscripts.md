@@ -52,7 +52,7 @@ Run tasks with `fsr run <task>` instead of retyping their commands. When the use
 
 ## Releases and deploys
 
-Only when the user explicitly asks, from a clean `Development` after the PR is merged. Both release tasks run `scripts/release.sh`: it bumps the version, dates the `[Unreleased]` notes in `CHANGELOG.md` as that version, runs the tests, then commits, tags and pushes, and the tag publishes the GitHub Release. Confirm the version bump first.
+Only when the user explicitly asks, from a clean `Development` after the PR is merged. Both release tasks run `scripts/release.sh`: it bumps the version, dates the `[Unreleased]` notes in `CHANGELOG.md` as that version, then commits, tags and pushes. The tag runs GitHub Actions, which tests, builds, publishes the GitHub Release and publishes to npm. Confirm the version bump first.
 
 The website is deployed separately: a release does not update fscr.one. `website:deploy` publishes whatever is in `website/` right now, so run it from a clean, up-to-date `Development` too. Setup is in `website/README.md`.
 
@@ -118,7 +118,7 @@ Scripts for cutting and publishing new versions of the binary.
 
 ## release
 
-Bumps the version in `Cargo.toml`, `Cargo.lock`, and `package.json`, turns the `## [Unreleased]` notes in `CHANGELOG.md` into `## [X.Y.Z] - <date>`, runs `cargo test`, then commits, tags `vX.Y.Z` and pushes. The tag triggers `.github/workflows/release-rust.yml`, which builds every platform and publishes the GitHub Release the installers download from.
+Bumps the version in `Cargo.toml`, `Cargo.lock`, and `package.json`, turns the `## [Unreleased]` notes in `CHANGELOG.md` into `## [X.Y.Z] - <date>`, then commits, tags `vX.Y.Z` and pushes. No local tests or builds: the tag triggers `.github/workflows/release-rust.yml`, which tests, builds every platform, publishes the GitHub Release and publishes to npm.
 
 ```bash
 sh scripts/release.sh patch

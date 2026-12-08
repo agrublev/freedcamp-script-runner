@@ -1,20 +1,20 @@
 #!/bin/sh
 # Release fsr: bump Cargo.toml + Cargo.lock + package.json, date the
 # CHANGELOG.md [Unreleased] notes as this version, commit, tag vX.Y.Z, and
-# push. The tag push triggers .github/workflows/release-rust.yml, which
-# builds all platforms and publishes the GitHub Release the installers download.
+# push. No local tests or builds: the tag push triggers
+# .github/workflows/release-rust.yml, which tests, builds all platforms,
+# publishes the GitHub Release and publishes to npm.
 #
-#   scripts/release.sh patch|minor|major|X.Y.Z [--yes] [--no-test] [--watch] [--dry-run]
+#   scripts/release.sh patch|minor|major|X.Y.Z [--yes] [--watch] [--dry-run]
 set -eu
 REPO="agrublev/freedcamp-script-runner"
 cd "$(dirname "$0")/.."
 
 err() { printf '\033[31merror:\033[0m %s\n' "$1" >&2; exit 1; }
-kind="" yes=0 test=1 dry=0 watch=0
+kind="" yes=0 dry=0 watch=0
 for a in "$@"; do
   case "$a" in
     --yes | -y) yes=1 ;;
-    --no-test) test=0 ;;
     --dry-run) dry=1 ;;
     --watch) watch=1 ;;
     patch | minor | major) kind="$a" ;;
@@ -22,7 +22,7 @@ for a in "$@"; do
     *) err "unknown argument: $a" ;;
   esac
 done
-[ -n "$kind" ] || err "usage: scripts/release.sh patch|minor|major|X.Y.Z [--yes] [--no-test] [--watch] [--dry-run]"
+[ -n "$kind" ] || err "usage: scripts/release.sh patch|minor|major|X.Y.Z [--yes] [--watch] [--dry-run]"
 
 cur="$(perl -0ne 'print $1 if /\[package\][^\[]*?\nversion\s*=\s*"([^"]*)"/' Cargo.toml)"
 [ -n "$cur" ] || err "no version in Cargo.toml"
@@ -95,10 +95,6 @@ if [ "$notes" != none ]; then
   perl -0pi -e 's/^(## \[Unreleased\][^\n]*\n)/${1}\n## [$ENV{NEW}] - $ENV{TODAY}\n/m' CHANGELOG.md
   grep -q "^## \[$new\] - $today\$" CHANGELOG.md || { restore; err "failed to update CHANGELOG.md"; }
 fi
-if [ "$test" = 1 ]; then
-  echo "Running cargo test..."
-  cargo test --quiet || { restore; err "tests failed; versions restored"; }
-fi
 cargo metadata --locked --format-version 1 >/dev/null || { restore; err "Cargo.lock out of date; versions restored"; }
 
 git add Cargo.toml Cargo.lock package.json
@@ -111,6 +107,7 @@ git push -q origin "$tag"
 printf '\033[32m✓\033[0m pushed %s\n' "$tag"
 echo "  build:   https://github.com/$REPO/actions/workflows/release-rust.yml"
 echo "  release: https://github.com/$REPO/releases/tag/$tag (ready in ~10 min)"
+echo "  npm:     https://www.npmjs.com/package/fscr (after the build)"
 
 if [ "$watch" = 1 ]; then
   command -v gh >/dev/null 2>&1 || err "--watch needs the gh CLI (https://cli.github.com)"

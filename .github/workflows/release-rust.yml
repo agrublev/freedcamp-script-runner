@@ -1,12 +1,10 @@
 name: Release (Rust binaries)
 
-# Push a tag like v7.7.0 to build every platform and attach the binaries to a
-# GitHub Release. "Run workflow" (manual) builds them as downloadable artifacts only.
+# Runs only when a tag like v7.7.0 is pushed (scripts/release.sh does this):
+# tests, builds every platform, publishes the GitHub Release and npm packages.
 on:
   push:
-    tags: ["v*"]            # builds + GitHub Release
-    branches: [Development]  # builds only (artifacts), no release
-  workflow_dispatch:
+    tags: ["v*"]
 
 permissions:
   contents: write
