@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.7.11] - 2026-12-08
+
 - `fsr encrypt` and `fsr encryption` now write the standard age format (scrypt work factor 18 + ChaCha20-Poly1305, authenticated). A wrong password or a changed file is always rejected, and `age -d` can decrypt the files without fsr.
 - Files in the old formats (v1 OpenSSL/CryptoJS `Salted__`, and legacy hex) still decrypt with no flag, and fsr prints a warning to re-encrypt them and change the password.
 - New `FSR_REQUIRE_V2=1` environment variable: refuse to decrypt old-format files.
