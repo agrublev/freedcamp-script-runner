@@ -20,7 +20,7 @@ Last updated: 2026-06-20
 - Sequential execution (`fsr run-s`)
 - Plugin hook system (pre-task, post-task)
 - Plugin discovery (`fsr plugins`)
-- Built-in AES file encryption/decryption (`fsr encrypt` / `fsr decrypt`)
+- Built-in file encryption/decryption (age format) (`fsr encrypt` / `fsr decrypt`)
 - Interactive encrypt/decrypt menu (`fsr encryption`)
 - System doctor, auto-fix, and verbose diagnostics (`fsr doctor` / `fsr doctor --fix` / `fsr doctor --verbose`)
 - AI-powered conventional commit messages (`fsr commit`)

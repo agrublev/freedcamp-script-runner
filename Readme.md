@@ -203,6 +203,8 @@ fsr decrypt    # 🔓 unlock them when you need them
 
 Perfect for `.env` files, credentials, config secrets. Built right in. No extra tools needed. 🛡️
 
+New files use the standard [age](https://age-encryption.org) format (scrypt + ChaCha20-Poly1305), so you can also decrypt them without fsr: `age -d -o config.json config.json.encrypted`. Files from older fsr versions still decrypt, with a warning to re-encrypt them. Details: [SECURITY.md](SECURITY.md).
+
 ---
 
 ## 🔌 plugins

@@ -4,10 +4,8 @@
     "description": "Runs the fscripts.md file (Rust binary; install via install.sh/install.ps1 or cargo)",
     "fscripts": {
         "encryptedFiles": [
-            "config.json"
-        ],
-        "ignore-upgrade": [],
-        "config": "test.json"
+            "encrypt.json"
+        ]
     },
     "repository": "https://github.com/agrublev/freedcamp-script-runner.git",
     "private": false,

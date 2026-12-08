@@ -7,6 +7,7 @@ edition = "2024"
 
 [dependencies]
 aes = "0.8"
+age = { version = "0.13", default-features = false, features = ["armor"] }
 anyhow = "1.0.104"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc", "block-padding"] }
@@ -43,6 +44,20 @@ nix = { version = "0.31.3", features = ["signal", "process", "term", "fs"] }
 lto = true
 codegen-units = 1
 strip = true
+
+# scrypt at 2^18 (the encrypt default) takes many seconds unoptimised: build
+# only the KDF crates optimised in dev/test builds. A bare name covers every
+# version in the tree (scrypt 0.11 for legacy files, 0.12 via age).
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
 
 # Test helper: a picker that panics mid-render (tests/rust_terminal.rs).
 [[example]]

@@ -34,7 +34,7 @@ fsr                 # open the interactive picker, pick a script, run it
 - **Sequential execution** — `fsr run-s clean build:prod deploy:staging` runs scripts in order
 - **Plugin hook system** — Hook into `pre-task` and `post-task` events with custom plugins
 - **Plugin discovery** — `fsr plugins` lists all installed plugins (built-in and npm `fscr-plugin-*`)
-- **File encryption** — `fsr encrypt` / `fsr decrypt` for AES-encrypted `.env` files
+- **File encryption** — `fsr encrypt` / `fsr decrypt` for password-encrypted `.env` files (age format: scrypt + ChaCha20-Poly1305)
 - **Interactive encrypt/decrypt menu** — `fsr encryption` for guided interactive mode
 - **System doctor** — `fsr doctor` / `fsr doctor --fix` / `fsr doctor --verbose` diagnoses and auto-fixes environment problems
 - **AI-powered commits** — `fsr commit` stages and commits changes with AI-generated conventional commit messages

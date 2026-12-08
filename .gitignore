@@ -44,3 +44,6 @@ config.json.encrypted
 
 # packaging renderer output
 /packaging/dist/
+
+encrypt.json
+

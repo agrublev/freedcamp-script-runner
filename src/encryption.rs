@@ -4,7 +4,10 @@
 //!   and a non-terminal exits with an error instead of hanging,
 //! * writes are atomic, the password and plaintext are zeroized,
 //! * errors produce a non-zero exit code (JS logged and exited 0),
-//! * `FSR_SECRET` env var can supply the password non-interactively (new).
+//! * `FSR_SECRET` env var can supply the password non-interactively (new),
+//! * new files use the age format (see `crypto`); old v1/legacy files still
+//!   decrypt but print a warning, and `FSR_REQUIRE_V2` refuses them,
+//! * encrypted inputs over 64 MiB are refused before they are read.
 
 use crate::{crypto, fsutil};
 use anyhow::{Context, Result, bail};
@@ -38,15 +41,75 @@ pub fn encrypt_file(plain: &Path, out: &Path, pass: &str, yes: bool) -> Result<b
     let data = Zeroizing::new(
         std::fs::read(plain).with_context(|| format!("reading {}", plain.display()))?,
     );
-    fsutil::write_atomic(out, crypto::encrypt(&data, pass).as_bytes())?;
+    fsutil::write_atomic(out, crypto::encrypt(&data, pass)?.as_bytes())?;
     Ok(true)
 }
 
+/// Largest encrypted file `decrypt_file` reads.
+const MAX_ENCRYPTED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// `FSR_REQUIRE_V2` value → strict mode on? Any non-empty value except "0".
+fn require_v2(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+fn warn_old_format(enc: &Path) {
+    eprintln!(
+        "\x1b[1;33mWARNING:\x1b[0m {} uses the old weak encryption format \
+         (unauthenticated AES-CBC).\n\
+         \x1b[1;33mRe-encrypt it with `fsr encrypt` to upgrade.\x1b[0m \
+         \x1b[1;31mThe old ciphertext stays in git history, so also change the \
+         password and the secrets inside the file.\x1b[0m",
+        enc.display()
+    );
+}
+
+/// Read an encrypted file as text. Opens it once and checks that handle, so a
+/// device, FIFO or a file that grows after the check cannot get past the limit.
+fn read_encrypted(enc: &Path) -> Result<String> {
+    use std::io::Read;
+    let reading = || format!("reading {}", enc.display());
+    let file = std::fs::File::open(enc).with_context(reading)?;
+    let meta = file.metadata().with_context(reading)?;
+    if !meta.is_file() {
+        bail!("{} is not a regular file", enc.display());
+    }
+    let too_big = |size: u64| {
+        anyhow::anyhow!(
+            "{} is {size} bytes; encrypted files over 64 MiB are refused",
+            enc.display()
+        )
+    };
+    if meta.len() > MAX_ENCRYPTED_BYTES {
+        return Err(too_big(meta.len()));
+    }
+    let mut text = String::new();
+    file.take(MAX_ENCRYPTED_BYTES + 1)
+        .read_to_string(&mut text)
+        .with_context(reading)?;
+    if text.len() as u64 > MAX_ENCRYPTED_BYTES {
+        return Err(too_big(text.len() as u64));
+    }
+    Ok(text)
+}
+
 pub fn decrypt_file(enc: &Path, out: &Path, pass: &str, yes: bool) -> Result<bool> {
-    // Decrypt first so a wrong password never prompts or touches the output.
-    let text =
-        std::fs::read_to_string(enc).with_context(|| format!("reading {}", enc.display()))?;
+    let text = read_encrypted(enc)?;
+    let format = crypto::detect(&text);
+    let old = matches!(format, Some(crypto::Format::V1 | crypto::Format::Legacy));
+    if old && require_v2(std::env::var("FSR_REQUIRE_V2").ok().as_deref()) {
+        bail!(
+            "{} uses the old weak encryption format and FSR_REQUIRE_V2 is set: \
+             refusing to decrypt it",
+            enc.display()
+        );
+    }
+    // Decrypt before any prompt or write: a wrong password, a tampered v2
+    // file or an unknown format never touches the output.
     let plain = crypto::decrypt(&text, pass)?;
+    if old {
+        warn_old_format(enc);
+    }
     if !confirm_overwrite(out, yes)? {
         return Ok(false);
     }
@@ -263,6 +326,14 @@ mod target_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn require_v2_values() {
+        assert!(!require_v2(None));
+        assert!(!require_v2(Some("")));
+        assert!(!require_v2(Some("0")));
+        assert!(require_v2(Some("1")));
+        assert!(require_v2(Some("yes")));
+    }
     #[test]
     fn configured_path_mapping() {
         let (e, p) = configured_paths(Path::new("/r"), "conf/config.json");

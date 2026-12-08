@@ -26,7 +26,7 @@ src/
   runner.rs          # task execution (bash + JS blocks, run-s / run-p)
   plugins.rs         # user-plugin host (spawns src/plugins/host.mjs via Node)
   ui/                # ratatui pickers (task, fuzzy, autocomplete)
-  encryption.rs      # encrypt/decrypt (OpenSSL/CryptoJS-compatible)
+  encryption.rs      # encrypt/decrypt commands (formats in crypto.rs: age, old v1/legacy)
   release.rs         # bump + upgrade
   ai_commit.rs       # AI-powered commit grouping (Anthropic API)
   agents/            # fsr agents: # Agent Guide, AGENTS.md / CLAUDE.md blocks, SessionStart hook
