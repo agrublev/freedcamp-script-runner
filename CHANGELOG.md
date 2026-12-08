@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- npm: the `fscr` package page now shows the full README, with npm install commands.
+
 ## [7.7.8] - 2026-12-08
 
 ## [7.7.7] - 2026-12-08
