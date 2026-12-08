@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.7.12] - 2026-12-08
+
 - The `fsr` command menu can now be filtered by typing, with Tab to complete and Esc to clear.
 
 ## [7.7.11] - 2026-12-08
