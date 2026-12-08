@@ -1,28 +1,28 @@
-- [Agent Guide](#agent-guide)
-  * [Commits](#commits)
-  * [Branches](#branches)
-  * [Pull requests](#pull-requests)
-  * [Running tasks](#running-tasks)
-  * [Releases and deploys](#releases-and-deploys)
-- [Fun](#fun)
-  * [awesome](#awesome)
-  * [env:test](#envtest)
-- [Build](#build)
-  * [build](#build)
-  * [watch](#watch)
-- [Development](#development)
-  * [fsr](#fsr)
-  * [start](#start)
-- [Release](#release)
-  * [release](#release)
-  * [release:tag](#releasetag)
-  * [self-update](#self-update)
-- [Testing](#testing)
-  * [test](#test)
-  * [test:watch](#testwatch)
-- [Website](#website)
-  * [website:deploy](#websitedeploy)
-<!-- end toc -->
+-   [Agent Guide](#agent-guide)
+    -   [Commits](#commits)
+    -   [Branches](#branches)
+    -   [Pull requests](#pull-requests)
+    -   [Running tasks](#running-tasks)
+    -   [Releases and deploys](#releases-and-deploys)
+-   [Fun](#fun)
+    -   [awesome](#awesome)
+    -   [env:test](#envtest)
+-   [Build](#build)
+    -   [build](#build)
+    -   [watch](#watch)
+-   [Development](#development)
+    -   [fsr](#fsr)
+    -   [start](#start)
+-   [Release](#release)
+    -   [release](#release)
+    -   [release:tag](#releasetag)
+    -   [self-update](#self-update)
+-   [Testing](#testing)
+    -   [test](#test)
+    -   [test:watch](#testwatch)
+-   [Website](#website)
+    -   [website:deploy](#websitedeploy)
+    <!-- end toc -->
 
 # Agent Guide
 
@@ -44,11 +44,11 @@ Open a pull request into `Development` when a branch is ready, and never merge i
 
 Run tasks with `fsr run <task>` instead of retyping their commands. When the user asks to:
 
-- start the app: `fsr run start`
-- run the tests: `fsr run test`
-- build: `fsr run build`
-- release: `fsr run release` (patch) or `fsr run release:tag` (minor), only when asked
-- deploy the website (fscr.one): `fsr run website:deploy`, only when asked
+-   start the app: `fsr run start`
+-   run the tests: `fsr run test`
+-   build: `fsr run build`
+-   release: `fsr run release` (patch) or `fsr run release:tag` (minor), only when asked
+-   deploy the website (fscr.one): `fsr run website:deploy`, only when asked
 
 ## Releases and deploys
 
@@ -175,4 +175,12 @@ cd website &&
 yarn install --frozen-lockfile &&
 yarn build &&
 firebase deploy --only hosting
+```
+
+## find-scripts-in-fscripts
+
+you can find all scripts in fscripts.md
+
+```bash
+echo "fscripts.md"
 ```
