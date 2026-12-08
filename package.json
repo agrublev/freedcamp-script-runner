@@ -1,6 +1,6 @@
 {
     "name": "fscr",
-    "version": "7.7.6",
+    "version": "7.7.7",
     "description": "Runs the fscripts.md file (Rust binary; install via install.sh/install.ps1 or cargo)",
     "fscripts": {
         "encryptedFiles": [
