@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.7.10] - 2026-12-08
+
 - `fsr encryption` now asks which files to use: the `package.json` list or one picked file. With no list it opens the file picker instead of doing nothing, and it prints each file it encrypts.
 
 ## [7.7.9] - 2026-12-08
