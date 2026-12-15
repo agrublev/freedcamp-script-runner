@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.7.13] - 2026-12-16
+
 - `install.sh` is sturdier: it stops when the release checksum is missing instead of installing unverified, retries failed downloads (HTTP 408, 429, 5xx or network errors) after 1, 2 and 4 s, checks that the new `fsr` runs before it replaces the old one and swaps it in atomically, shows a download progress bar on a terminal, uses colour only on a terminal (and never with `NO_COLOR`), and warns when another `fsr` (npm, Homebrew) comes first on your PATH.
 - The `fsr` menu no longer lists `run`, `run-s` and `run-p`. They need arguments, so picking them from the menu did nothing; they still work on the command line.
 - The bare `fsr` menu is now a two-pane dashboard in colour: categories (🚀 Run, 📦 Project, 🔧 Tools, 🧩 Plugins) on the left, commands with emoji on the right, and a header with the project, fsr version and fscripts.md task count. Every built-in command has a one-letter shortcut (`s` start, `l` list, `d` doctor…), `1`–`3` pick a category (`1`–`4` when plugins are installed), `/` searches with Tab completion, `y` copies the command, `?` lists every shortcut, and `q` or `Esc` quits. Set `NO_COLOR` or `FSR_COLOR=none|16|256|truecolor` to change the colours.
