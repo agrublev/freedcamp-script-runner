@@ -225,6 +225,29 @@ fn has_agents_task(cwd: &Path) -> bool {
         .is_some_and(|p| p.all_tasks.iter().any(|t| t.name == "agents"))
 }
 
+/// The set-up question of bare `fsr agents` (default No when a task named
+/// `agents` exists, as that task then needs `fsr run agents`).
+pub fn setup_confirm(global: bool, clash: bool) -> crate::ui::prompt::Confirm {
+    let q = if global {
+        "Add the fsr hook to your Claude Code user settings now?"
+    } else {
+        "Set up fscripts.md for AI coding agents now?"
+    };
+    let mut detail = Vec::new();
+    if clash {
+        detail.push("Your task named `agents` now runs with `fsr run agents`.".to_string());
+    }
+    let yes = if global {
+        "fsr agents install --global"
+    } else {
+        "fsr agents install"
+    };
+    crate::ui::prompt::Confirm::new(q)
+        .default(!clash)
+        .detail(detail)
+        .commands(Some(yes.into()), Some("fsr agents status".into()))
+}
+
 /// `fsr agents [install|uninstall|status|summary]`. Bare: the status, then
 /// an offer to install (on a terminal, or right away with `--yes`).
 pub fn cmd_agents(cwd: &Path, action: Option<&str>, o: &Opts, tty: bool) -> Result<i32> {
@@ -244,17 +267,21 @@ pub fn cmd_agents(cwd: &Path, action: Option<&str>, o: &Opts, tty: bool) -> Resu
             if clash {
                 println!("Your task named `agents` now runs with `fsr run agents`.");
             }
-            let prompt = if o.global {
-                "Add the fsr hook to your Claude Code user settings now?"
-            } else {
-                "Set up fscripts.md for AI coding agents now?"
-            };
             let ok = o.yes
-                || (tty
-                    && dialoguer::Confirm::new()
-                        .with_prompt(prompt)
-                        .default(!clash)
-                        .interact()?);
+                || (tty && {
+                    use crate::ui::{nav, prompt};
+                    let app = prompt::App::new("Agents")
+                        .icon("🤖")
+                        .tip("points AI coding agents at fscripts.md")
+                        .back(nav::from_menu());
+                    match prompt::confirm(&app, setup_confirm(o.global, clash))? {
+                        Some(ok) => ok,
+                        None => {
+                            nav::unless_back(|| println!("Cancelled."));
+                            return Ok(0);
+                        }
+                    }
+                });
             if !ok {
                 if tty {
                     println!("Cancelled.");
@@ -264,5 +291,29 @@ pub fn cmd_agents(cwd: &Path, action: Option<&str>, o: &Opts, tty: bool) -> Resu
             println!();
             install(cwd, o)
         }
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::setup_confirm;
+
+    #[test]
+    fn setup_confirm_keeps_both_questions_and_the_clash_default() {
+        let c = setup_confirm(false, false);
+        assert_eq!(c.question, "Set up fscripts.md for AI coding agents now?");
+        assert!(c.default && c.detail.is_empty());
+        let c = setup_confirm(false, true);
+        assert!(!c.default, "a task named agents defaults to No");
+        assert!(c.detail[0].contains("fsr run agents"));
+        let g = setup_confirm(true, false);
+        assert_eq!(
+            g.question,
+            "Add the fsr hook to your Claude Code user settings now?"
+        );
+        assert_eq!(
+            g.yes_command.as_deref(),
+            Some("fsr agents install --global")
+        );
     }
 }

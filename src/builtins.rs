@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::ui::nav;
+use crate::ui::prompt::{self, App, Choice, Confirm, Text};
+
 /// chalk-style styling: like chalk, styles are closed/reopened around `\n`.
 pub fn chalk(open: &str, close: &str, text: &str) -> String {
     format!(
@@ -208,16 +211,41 @@ pub fn cmd_deploy_history(cwd: &Path) -> Result<i32> {
 
 /// Interactive `plugin:deployment` (JS run()): subdomain prompt, then folder.
 /// The fc-filepick folder browser is replaced by a path prompt.
+/// Nothing is deployed before both answers, so Esc on either goes back to
+/// the menu (when opened from it).
 pub fn run_deployment(cwd: &Path) -> Result<i32> {
-    let sub: String = dialoguer::Input::new()
-        .with_prompt("Subdomain?")
-        .interact_text()?;
-    let folder: String = dialoguer::Input::new()
-        .with_prompt("Folder to deploy")
-        .default("./dist".into())
-        .interact_text()?;
+    let app = App::new("Deployment")
+        .icon("🚢")
+        .tip("publishes a folder to <subdomain>.surge.sh")
+        .command("fsr deploy")
+        .back(nav::from_menu())
+        .no_tty("Use `fsr deploy --files <folder> --subdomain <name>`.");
+    let Some(sub) = prompt::text(&app, subdomain_text())? else {
+        nav::unless_back(|| crate::ui::log("\x1b[33mDeployment cancelled.\x1b[39m"));
+        return Ok(0);
+    };
+    let Some(folder) = prompt::text(&app, folder_text(&sub))? else {
+        nav::unless_back(|| crate::ui::log("\x1b[33mDeployment cancelled.\x1b[39m"));
+        return Ok(0);
+    };
     deploy_exec(cwd, &folder, &sub)?;
     Ok(0)
+}
+
+/// The `Subdomain?` question of `plugin:deployment`.
+pub fn subdomain_text() -> Text {
+    Text::new("Subdomain?")
+        .placeholder("my-site")
+        .help("The site goes live at <subdomain>.surge.sh.")
+        .command("fsr deploy --subdomain {}")
+}
+
+/// The `Folder to deploy` question (default `./dist`).
+pub fn folder_text(sub: &str) -> Text {
+    Text::new("Folder to deploy")
+        .default("./dist")
+        .help("Every file in this folder is uploaded.")
+        .command(format!("fsr deploy --files {{}} --subdomain {sub}"))
 }
 
 // ---------------- greet ----------------
@@ -364,6 +392,9 @@ fn installed_banner(shell: &str) {
     println!();
 }
 
+/// What `fsr greet` without a terminal tells the user to use instead.
+pub const GREET_NO_TTY: &str = "Pass --yes, or run `fsr greet install --shell <shell>`.";
+
 pub fn cmd_greet(
     action: Option<&str>,
     shell: Option<String>,
@@ -404,13 +435,22 @@ pub fn cmd_greet(
         }
         Some(other) => bail!("Invalid action '{other}' (choices: install, uninstall, status)"),
         None => {
-            let ok = yes
-                || dialoguer::Confirm::new()
-                    .with_prompt(format!(
-                        "Install fscripts.md greeting for \x1b[36m{shell}\x1b[39m?"
-                    ))
-                    .default(true)
-                    .interact()?;
+            let ok = yes || {
+                let app = App::new("Greet")
+                    .icon("👋")
+                    .tip("greets you in folders that have an fscripts.md")
+                    .no_tty(GREET_NO_TTY)
+                    .back(nav::from_menu());
+                match prompt::confirm(&app, greet_confirm(&shell, &shell_config_path(&shell)))? {
+                    Some(ok) => ok,
+                    None => {
+                        nav::unless_back(|| {
+                            crate::ui::log("\x1b[33mInstallation cancelled.\x1b[39m")
+                        });
+                        return Ok(0);
+                    }
+                }
+            };
             if ok {
                 install_greet(&shell, force)?;
                 installed_banner(&shell);
@@ -420,6 +460,21 @@ pub fn cmd_greet(
         }
     }
     Ok(0)
+}
+
+/// The `Install fscripts.md greeting for <shell>?` question.
+pub fn greet_confirm(shell: &str, config: &Path) -> Confirm {
+    Confirm::new(format!("Install fscripts.md greeting for {shell}?"))
+        .default(true)
+        .detail([
+            format!("Shell:  {shell}"),
+            format!("Config: {}", config.display()),
+            "Adds a small block that says hello when a folder has an fscripts.md.".to_string(),
+        ])
+        .commands(
+            Some(format!("fsr greet install --shell {shell}")),
+            Some("fsr greet status".to_string()),
+        )
 }
 
 // ---------------- publish ----------------
@@ -455,22 +510,25 @@ pub fn cmd_publish(cwd: &Path, tag: Option<String>, yes: bool) -> Result<i32> {
             String::from_utf8_lossy(&who.stdout).trim()
         ));
     }
+    // npm whoami / login already ran and printed: no Back from here.
+    let app = App::new("Publish")
+        .icon("📦")
+        .tip("publishes this package to npm")
+        .status(format!("{name}@{version}"))
+        .command("fsr npm-publish")
+        .no_tty("Pass --tag <tag> and --yes.");
     let tag = match tag {
         Some(t) => t,
-        None => {
-            let i = dialoguer::Select::new()
-                .with_prompt("Which dist-tag?")
-                .items(DIST_TAGS)
-                .default(0)
-                .interact()?;
-            DIST_TAGS[i].to_string()
-        }
+        None => match prompt::select(&app, "Which dist-tag?", dist_tag_choices(), 0)? {
+            Some(i) => DIST_TAGS[i].to_string(),
+            None => {
+                crate::ui::log("\x1b[33mPublish cancelled.\x1b[39m");
+                return Ok(0);
+            }
+        },
     };
-    let ok = yes
-        || dialoguer::Confirm::new()
-            .with_prompt(format!("Publish {name}@{version} with tag {tag}?"))
-            .default(false)
-            .interact()?;
+    // Esc (and q / Ctrl+C) answer No.
+    let ok = yes || prompt::confirm(&app, publish_confirm(name, version, &tag))?.unwrap_or(false);
     if !ok {
         crate::ui::log("\x1b[33mPublish cancelled.\x1b[39m");
         return Ok(0);
@@ -486,9 +544,67 @@ pub fn cmd_publish(cwd: &Path, tag: Option<String>, yes: bool) -> Result<i32> {
     Ok(0)
 }
 
+/// The `Which dist-tag?` choices, in [`DIST_TAGS`] order.
+pub fn dist_tag_choices() -> Vec<Choice> {
+    let about = [
+        "The default: what `npm install` gets",
+        "The upcoming release, for early adopters",
+        "Feature complete, still being tested",
+        "Early and unstable",
+    ];
+    DIST_TAGS
+        .iter()
+        .zip(about)
+        .map(|(tag, text)| {
+            Choice::new(*tag)
+                .summary(text)
+                .detail(format!("npm publish --tag {tag}: {text}."))
+                .command(format!("fsr npm-publish --tag {tag}"))
+        })
+        .collect()
+}
+
+/// The danger `Publish name@version with tag <tag>?` question (default No).
+pub fn publish_confirm(name: &str, version: &str, tag: &str) -> Confirm {
+    Confirm::new(format!("Publish {name}@{version} with tag {tag}?"))
+        .default(false)
+        .danger(true)
+        .esc_no()
+        .detail([
+            format!("Runs npm publish --tag {tag} --access public."),
+            "A published version can never be published again.".to_string(),
+        ])
+        .commands(Some(format!("fsr npm-publish --tag {tag} --yes")), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prompt_specs_for_deployment_greet_and_publish() {
+        let s = subdomain_text();
+        assert_eq!(s.question, "Subdomain?");
+        assert!(!s.allow_empty);
+        let f = folder_text("demo");
+        assert_eq!(f.default, "./dist");
+        assert_eq!(
+            f.command.as_deref(),
+            Some("fsr deploy --files {} --subdomain demo")
+        );
+        let g = greet_confirm("zsh", Path::new("/h/.zshrc"));
+        assert_eq!(g.question, "Install fscripts.md greeting for zsh?");
+        assert!(g.default && !g.danger);
+        assert!(g.detail.iter().any(|l| l.contains("/h/.zshrc")));
+        assert!(
+            !g.question.contains('\x1b'),
+            "plain text, the theme colours it"
+        );
+        let tags: Vec<_> = dist_tag_choices().into_iter().map(|c| c.label).collect();
+        assert_eq!(tags, DIST_TAGS);
+        let p = publish_confirm("demo", "1.0.0", "next");
+        assert_eq!(p.question, "Publish demo@1.0.0 with tag next?");
+        assert!(p.danger && p.esc_no && !p.default);
+    }
     #[test]
     fn chalk_reopens_around_newlines() {
         assert_eq!(chalk("<", ">", "a\nb"), "<a>\n<b>");

@@ -14,24 +14,75 @@ use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-pub fn get_pass() -> Result<Zeroizing<String>> {
+use crate::ui::nav;
+use crate::ui::prompt::{self, App, Choice, Confirm};
+
+/// The header of every encryption question: status = configured files.
+fn app(configured: usize) -> App {
+    let status = match configured {
+        0 => String::new(),
+        1 => "1 file set up".into(),
+        n => format!("{n} files set up"),
+    };
+    App::new("Encryption")
+        .icon("🔐")
+        .tip("files are locked with your secret key")
+        .status(status)
+        .back(nav::from_menu())
+}
+
+/// Help lines of the secret-key screen.
+pub const SECRET_HELP: &str = "Use the same key as the pass app.\n\
+     It is never stored or shown.\n\
+     Set FSR_SECRET to skip this screen.";
+
+/// The password: `FSR_SECRET` first, the secret screen on a terminal, else
+/// `rpassword` (stdin not a terminal). `None` = cancelled on the screen.
+pub fn get_pass() -> Result<Option<Zeroizing<String>>> {
     if let Ok(p) = std::env::var("FSR_SECRET") {
-        return Ok(Zeroizing::new(p));
+        return Ok(Some(Zeroizing::new(p)));
+    }
+    if prompt::is_interactive() {
+        let app = app(0).command("FSR_SECRET=… fsr encryption");
+        let p = prompt::secret(&app, "Secret key", SECRET_HELP)?;
+        if p.is_none() {
+            nav::unless_back(|| println!("Cancelled — no secret key entered."));
+        }
+        return Ok(p);
     }
     let p = rpassword::prompt_password("Enter a SECRET key (same as pass app) : ")
         .context("reading password")?;
-    Ok(Zeroizing::new(p))
+    Ok(Some(Zeroizing::new(p)))
+}
+
+/// The danger confirm shown before `path` is replaced.
+pub fn overwrite_confirm(path: &Path) -> Confirm {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    );
+    Confirm::new(format!("Overwrite {name}?"))
+        .detail([
+            format!("{} already exists.", path.display()),
+            "Answering Yes replaces it; No keeps it and skips this file.".to_string(),
+        ])
+        .danger(true)
+        .default(false)
+        .esc_no()
 }
 
 fn confirm_overwrite(path: &Path, yes: bool) -> Result<bool> {
     if yes || !path.exists() {
         return Ok(true);
     }
-    eprintln!("\x1b[1;31mFILE ALREADY EXISTS ARE YOU SURE?\x1b[0m");
-    Ok(dialoguer::Confirm::new()
-        .with_prompt(format!("Sure wanna override file {}?", path.display()))
-        .default(false)
-        .interact()?)
+    if !prompt::is_interactive() {
+        eprintln!("\x1b[1;31mFILE ALREADY EXISTS ARE YOU SURE?\x1b[0m");
+    }
+    let app = app(0).back(false).no_tty("Pass --yes to overwrite it.");
+    // Esc answers No (skip this file); q / Ctrl+C / a signal return the
+    // prompt::Quit error, which stops the whole command (no later file, no
+    // .gitignore change).
+    Ok(prompt::confirm(&app, overwrite_confirm(path))?.unwrap_or(false))
 }
 
 pub fn encrypt_file(plain: &Path, out: &Path, pass: &str, yes: bool) -> Result<bool> {
@@ -121,7 +172,10 @@ pub fn decrypt_file(enc: &Path, out: &Path, pass: &str, yes: bool) -> Result<boo
 /// `fsr encrypt <file>` → `<file>.encrypted` (JS default naming).
 pub fn cmd_encrypt(file: &Path, yes: bool) -> Result<()> {
     let out = PathBuf::from(format!("{}.encrypted", file.display()));
-    encrypt_file(file, &out, &get_pass()?, yes)?;
+    let Some(pass) = get_pass()? else {
+        return Ok(());
+    };
+    encrypt_file(file, &out, &pass, yes)?;
     Ok(())
 }
 
@@ -139,7 +193,10 @@ pub fn decrypt_target(file: &Path, out: Option<&Path>) -> PathBuf {
 
 /// `fsr decrypt <file> [-o out]`: any file name; in place when no `.encrypted`.
 pub fn cmd_decrypt(file: &Path, out: Option<&Path>, yes: bool) -> Result<()> {
-    decrypt_file(file, &decrypt_target(file, out), &get_pass()?, yes)?;
+    let Some(pass) = get_pass()? else {
+        return Ok(());
+    };
+    decrypt_file(file, &decrypt_target(file, out), &pass, yes)?;
     Ok(())
 }
 
@@ -162,33 +219,83 @@ pub enum Targets {
 
 /// Decide the targets: no configured files means the picker (or an error
 /// without a terminal); configured files on a terminal ask via `ask`.
+/// `None` = the question was cancelled.
 pub fn choose_targets(
     files: &[String],
     interactive: bool,
-    ask: impl FnOnce(&[String]) -> Result<Targets>,
-) -> Result<Targets> {
+    ask: impl FnOnce(&[String]) -> Result<Option<Targets>>,
+) -> Result<Option<Targets>> {
     match (files.is_empty(), interactive) {
-        (true, true) => Ok(Targets::PickOne),
+        (true, true) => Ok(Some(Targets::PickOne)),
         (true, false) => bail!(
             "package.json has no fscripts.encryptedFiles: pass a file to `fsr encrypt <file>` / `fsr decrypt <file>`"
         ),
-        (false, false) => Ok(Targets::Configured),
+        (false, false) => Ok(Some(Targets::Configured)),
         (false, true) => ask(files),
     }
 }
 
-fn ask_targets(files: &[String]) -> Result<Targets> {
-    let all = format!("Files in package.json ({})", files.join(", "));
-    let i = dialoguer::Select::new()
-        .with_prompt("Which files?")
-        .items([all.as_str(), "Pick another file…"])
-        .default(0)
-        .interact()?;
-    Ok(if i == 0 {
+/// The `Which direction?` choices (0 = encrypt, 1 = decrypt).
+pub fn direction_choices() -> Vec<Choice> {
+    vec![
+        Choice::new("encrypt")
+            .icon("🔒")
+            .summary("Lock plain files with your secret key")
+            .detail("Locks each file with your secret key. Files listed in package.json are written as .<name> next to the plain file, which is added to .gitignore; a file you pick is written as <file>.encrypted.")
+            .hotkey('e')
+            .command("fsr encryption encrypt"),
+        Choice::new("decrypt")
+            .icon("🔓")
+            .summary("Unlock encrypted files back into plain files")
+            .detail("Unlocks with your secret key: each .<name> listed in package.json back into <name>, or a picked <file>.encrypted back into <file>.")
+            .hotkey('d')
+            .command("fsr encryption decrypt"),
+    ]
+}
+
+/// The `Which files?` choices (0 = configured files, 1 = pick one).
+pub fn target_choices(files: &[String], encrypt: bool) -> Vec<Choice> {
+    let dir = if encrypt { "encrypt" } else { "decrypt" };
+    vec![
+        Choice::new(format!("Files in package.json ({})", files.len()))
+            .icon("📦")
+            .summary(files.join(", "))
+            .detail(format!(
+                "package.json > fscripts.encryptedFiles: {}",
+                files.join(", ")
+            ))
+            .command(format!("fsr encryption {dir} --yes")),
+        Choice::new("Pick another file…")
+            .icon("📁")
+            .summary("Choose one file in the file picker")
+            .detail(format!(
+                "Opens the file picker; the file you pick is the only one to {dir}."
+            ))
+            .command(format!("fsr {dir} <file>")),
+    ]
+}
+
+fn ask_targets(files: &[String], encrypt: bool) -> Result<Option<Targets>> {
+    let app = app(files.len());
+    let Some(i) = prompt::select(&app, "Which files?", target_choices(files, encrypt), 0)? else {
+        nav::unless_back(|| println!("Cancelled."));
+        return Ok(None);
+    };
+    Ok(Some(if i == 0 {
         Targets::Configured
     } else {
         Targets::PickOne
-    })
+    }))
+}
+
+/// Ask `Which direction?`: `Some(true)` = encrypt, `None` = cancelled.
+fn ask_direction(configured: usize) -> Result<Option<bool>> {
+    let app = app(configured).no_tty("Pass encrypt or decrypt: `fsr encryption encrypt`.");
+    let Some(i) = prompt::select(&app, "Which direction?", direction_choices(), 0)? else {
+        nav::unless_back(|| println!("Cancelled."));
+        return Ok(None);
+    };
+    Ok(Some(i == 0))
 }
 
 fn configured_files(root: &Path) -> Result<Vec<String>> {
@@ -215,30 +322,29 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
         Some("encrypt") => true,
         Some("decrypt") => false,
         Some(o) => bail!("unknown direction {o}"),
-        None => {
-            dialoguer::Select::new()
-                .with_prompt("Which direction?")
-                .items(["encrypt", "decrypt"])
-                .default(0)
-                .interact()?
-                == 0
-        }
+        None => match ask_direction(configured_files(root)?.len())? {
+            Some(e) => e,
+            None => return Ok(()), // Esc from the menu goes back to it
+        },
     };
     let files = configured_files(root)?;
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let interactive = tty && !yes;
     // With no configured files, `--yes` on a terminal still opens the picker.
-    let targets = choose_targets(
-        &files,
-        interactive || (tty && files.is_empty()),
-        ask_targets,
-    )?;
+    let Some(targets) = choose_targets(&files, interactive || (tty && files.is_empty()), |f| {
+        ask_targets(f, encrypt)
+    })?
+    else {
+        return Ok(());
+    };
     if targets == Targets::PickOne {
         let Some(file) = crate::picker::pick_file(root)? else {
-            println!("Cancelled — no file selected.");
+            nav::unless_back(|| println!("Cancelled — no file selected."));
             return Ok(());
         };
-        let pass = get_pass()?;
+        let Some(pass) = get_pass()? else {
+            return Ok(());
+        };
         if encrypt {
             let out = PathBuf::from(format!("{}.encrypted", file.display()));
             if encrypt_file(&file, &out, &pass, yes)? {
@@ -249,7 +355,9 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
         }
         return Ok(());
     }
-    let pass = get_pass()?;
+    let Some(pass) = get_pass()? else {
+        return Ok(());
+    };
     let ig_path = root.join(".gitignore");
     let ignore = std::fs::read_to_string(&ig_path).unwrap_or_default();
     let ignored: Vec<&str> = ignore.lines().collect();
@@ -278,12 +386,15 @@ pub fn cmd_encryption(root: &Path, direction: Option<&str>, yes: bool) -> Result
 #[cfg(test)]
 mod target_tests {
     use super::*;
-    fn never(_: &[String]) -> Result<Targets> {
+    fn never(_: &[String]) -> Result<Option<Targets>> {
         panic!("should not prompt")
     }
     #[test]
     fn empty_list_picks_on_terminal() {
-        assert_eq!(choose_targets(&[], true, never).unwrap(), Targets::PickOne);
+        assert_eq!(
+            choose_targets(&[], true, never).unwrap(),
+            Some(Targets::PickOne)
+        );
     }
     #[test]
     fn empty_list_errors_without_terminal() {
@@ -295,7 +406,7 @@ mod target_tests {
         let f = vec!["config.json".to_string()];
         assert_eq!(
             choose_targets(&f, false, never).unwrap(),
-            Targets::Configured
+            Some(Targets::Configured)
         );
     }
     #[test]
@@ -303,9 +414,57 @@ mod target_tests {
         let f = vec!["config.json".to_string()];
         let t = choose_targets(&f, true, |fs| {
             assert_eq!(fs, ["config.json"]);
-            Ok(Targets::PickOne)
+            Ok(Some(Targets::PickOne))
         });
-        assert_eq!(t.unwrap(), Targets::PickOne);
+        assert_eq!(t.unwrap(), Some(Targets::PickOne));
+        let cancelled = choose_targets(&f, true, |_| Ok(None));
+        assert_eq!(
+            cancelled.unwrap(),
+            None,
+            "a cancelled question picks nothing"
+        );
+    }
+    #[test]
+    fn direction_choices_have_hotkeys_and_commands() {
+        let c = direction_choices();
+        let labels: Vec<_> = c.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["encrypt", "decrypt"]);
+        assert_eq!(c[0].hotkey, Some('e'));
+        assert_eq!(c[1].hotkey, Some('d'));
+        assert_eq!(c[0].command.as_deref(), Some("fsr encryption encrypt"));
+        assert_eq!(c[1].command.as_deref(), Some("fsr encryption decrypt"));
+        assert!(
+            c.iter()
+                .all(|c| !c.summary.is_empty() && !c.detail.is_empty())
+        );
+        // configured files are written as .<name>, a picked one as
+        // <file>.encrypted: both details say so, no summary promises one
+        for ch in &c {
+            assert!(ch.detail.contains(".<name>") && ch.detail.contains("<file>.encrypted"));
+            assert!(!ch.summary.contains(".encrypted files"));
+        }
+    }
+    #[test]
+    fn target_choices_list_the_configured_files() {
+        let f = vec!["a.json".to_string(), "conf/b.json".to_string()];
+        let c = target_choices(&f, false);
+        assert_eq!(c[0].label, "Files in package.json (2)");
+        assert!(c[0].detail.contains("a.json, conf/b.json"));
+        assert_eq!(c[1].label, "Pick another file…");
+        assert_eq!(c[1].command.as_deref(), Some("fsr decrypt <file>"));
+    }
+    #[test]
+    fn overwrite_confirm_is_a_danger_question_that_esc_answers_no() {
+        let c = overwrite_confirm(Path::new("conf/secrets.json"));
+        assert_eq!(c.question, "Overwrite secrets.json?");
+        assert!(c.danger && c.esc_no && !c.default);
+        assert!(c.detail[0].contains("conf/secrets.json already exists"));
+    }
+    #[test]
+    fn secret_help_names_fsr_secret_and_never_stores() {
+        assert!(SECRET_HELP.contains("FSR_SECRET"));
+        assert!(SECRET_HELP.contains("never stored"));
+        assert_eq!(SECRET_HELP.lines().count(), 3);
     }
     #[test]
     fn missing_package_json_is_empty_list() {

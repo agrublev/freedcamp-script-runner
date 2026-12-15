@@ -215,10 +215,15 @@ pub fn cmd_selfupdate(yes: bool) -> Result<i32> {
 
     let exe = std::env::current_exe().context("locating the running fsr binary")?;
     if !yes {
-        let ok = dialoguer::Confirm::new()
-            .with_prompt(format!("Replace {} with {latest}?", exe.display()))
-            .default(true)
-            .interact()?;
+        use crate::ui::prompt;
+        let app = prompt::App::new("Self-update")
+            .icon("🔄")
+            .tip("replaces the fsr binary with the latest release")
+            .status(format!("v{current}"))
+            .command("fsr self-update")
+            .no_tty("Pass --yes to replace it.");
+        // Esc answers No (and q / Ctrl+C keep the binary too).
+        let ok = prompt::confirm(&app, replace_confirm(&exe, current, &latest))?.unwrap_or(false);
         if !ok {
             log("Update cancelled.");
             return Ok(0);
@@ -232,9 +237,34 @@ pub fn cmd_selfupdate(yes: bool) -> Result<i32> {
     Ok(0)
 }
 
+/// The `Replace <exe> with <latest>?` question (default Yes, Esc = No).
+pub fn replace_confirm(exe: &Path, current: &str, latest: &str) -> crate::ui::prompt::Confirm {
+    let name = exe
+        .file_name()
+        .map_or_else(|| exe.display().to_string(), |n| n.to_string_lossy().into());
+    crate::ui::prompt::Confirm::new(format!("Replace {name} with {latest}?"))
+        .default(true)
+        .esc_no()
+        .detail([
+            format!("Binary:  {}", exe.display()),
+            format!("Version: v{current} → {latest}"),
+            "The download was SHA-256 verified.".to_string(),
+        ])
+        .commands(Some("fsr self-update --yes".into()), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replace_confirm_shows_the_versions_and_esc_says_no() {
+        let c = replace_confirm(Path::new("/usr/local/bin/fsr"), "7.7.12", "v7.8.0");
+        assert_eq!(c.question, "Replace fsr with v7.8.0?");
+        assert!(c.default && c.esc_no && !c.danger);
+        assert!(c.detail.iter().any(|l| l == "Version: v7.7.12 → v7.8.0"));
+        assert!(c.detail.iter().any(|l| l.contains("/usr/local/bin/fsr")));
+    }
 
     #[test]
     fn version_parsing() {

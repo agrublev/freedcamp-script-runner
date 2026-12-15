@@ -267,6 +267,19 @@ fn do_install(
 
 /// `fsr completion`. A shell name (`completion bash`) prints that script, which
 /// is what `fsr completion bash` did before install/status existed.
+/// The `Install completions for <shell>?` question (default Yes).
+pub fn install_confirm(shell: &str) -> crate::ui::prompt::Confirm {
+    crate::ui::prompt::Confirm::new(format!("Install completions for {shell}?"))
+        .default(true)
+        .detail([format!(
+            "Adds Tab completion for fsr commands and task names to your {shell} config."
+        )])
+        .commands(
+            Some(format!("fsr completion install --shell {shell}")),
+            Some(format!("fsr completion {shell}")),
+        )
+}
+
 pub fn cmd_completion(
     action: Option<&str>,
     shell_flag: Option<&str>,
@@ -291,11 +304,22 @@ pub fn cmd_completion(
         ),
         None if tty => {
             let shell = chosen_shell(shell_flag);
-            let ok = yes
-                || dialoguer::Confirm::new()
-                    .with_prompt(format!("Install completions for \x1b[36m{shell}\x1b[39m?"))
-                    .default(true)
-                    .interact()?;
+            let ok = yes || {
+                use crate::ui::{nav, prompt};
+                let app = prompt::App::new("Completion")
+                    .icon("🐚")
+                    .tip("Tab-completes fsr commands and task names")
+                    .back(nav::from_menu());
+                match prompt::confirm(&app, install_confirm(&shell))? {
+                    Some(ok) => ok,
+                    None => {
+                        nav::unless_back(|| {
+                            crate::ui::log("\x1b[33mInstallation cancelled\x1b[39m")
+                        });
+                        return Ok(0);
+                    }
+                }
+            };
             if !ok {
                 crate::ui::log("\x1b[33mInstallation cancelled\x1b[39m");
                 return Ok(0);
@@ -310,6 +334,14 @@ pub fn cmd_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_confirm_is_plain_text_default_yes() {
+        let c = install_confirm("zsh");
+        assert_eq!(c.question, "Install completions for zsh?");
+        assert!(c.default && !c.danger);
+        assert!(!c.question.contains('\x1b'));
+    }
 
     #[test]
     fn strip_removes_one_block() {

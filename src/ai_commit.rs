@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
 
+use crate::ui::prompt::{self, App, Confirm, Text};
+
 pub const MODEL: &str = "claude-opus-4-5";
 pub const MAX_DIFF: usize = 60_000;
 const API_VERSION: &str = "2023-06-01";
@@ -205,6 +207,36 @@ fn git(cwd: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&o.stdout).to_string())
 }
 
+/// The header of every `fsr commit` question.
+fn app() -> App {
+    App::new("Commit")
+        .icon("📝")
+        .tip("groups your changes into conventional commits")
+        .no_tty("Use `fsr commit --yes` (with FSR_COMMIT_MESSAGE when there is no API key).")
+}
+
+/// The proposed commits as detail lines (message, files, changelog).
+pub fn proposal_lines(commits: &[Proposal]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, c) in commits.iter().enumerate() {
+        out.push(format!("{}. {}", i + 1, c.message));
+        out.extend(c.files.iter().map(|f| format!("     {f}")));
+        if let Some(cl) = &c.changelog {
+            out.push(format!("     changelog: {cl}"));
+        }
+    }
+    out
+}
+
+/// The `Proceed with these commits?` question (default Yes, Esc = No).
+pub fn proceed_confirm(commits: &[Proposal]) -> Confirm {
+    Confirm::new("Proceed with these commits?")
+        .default(true)
+        .esc_no()
+        .detail(proposal_lines(commits))
+        .commands(Some("fsr commit --yes".into()), None)
+}
+
 fn log(m: &str) {
     crate::ui::log(m);
 }
@@ -228,10 +260,13 @@ pub fn cmd_commit(cwd: &Path, yes: bool) -> Result<()> {
         selected = if yes {
             st.untracked.clone()
         } else {
-            dialoguer::MultiSelect::new()
-                .with_prompt("Select untracked files to include in this commit")
-                .items(&st.untracked)
-                .interact()?
+            let q = "Select untracked files to include in this commit";
+            let Some(picked) = prompt::multi(&app(), q, st.untracked.clone(), &[])? else {
+                // Nothing is staged or committed yet.
+                log("\x1b[33mAborted.\x1b[39m");
+                return Ok(());
+            };
+            picked
                 .into_iter()
                 .map(|i| st.untracked[i].clone())
                 .collect()
@@ -307,12 +342,8 @@ pub fn cmd_commit(cwd: &Path, yes: bool) -> Result<()> {
             log(&format!("\x1b[34m       changelog: {cl}\x1b[39m"));
         }
     }
-    if !yes
-        && !dialoguer::Confirm::new()
-            .with_prompt("Proceed with these commits?")
-            .default(true)
-            .interact()?
-    {
+    // Esc answers No; q / Ctrl+C abort too.
+    if !yes && !prompt::confirm(&app(), proceed_confirm(&commits))?.unwrap_or(false) {
         log("\x1b[33mAborted.\x1b[39m");
         return Ok(());
     }
@@ -365,9 +396,20 @@ fn manual(cwd: &Path, files: &[String], yes: bool) -> Result<()> {
         None if yes => {
             bail!("no ANTHROPIC_API_KEY and no FSR_COMMIT_MESSAGE for a non-interactive commit")
         }
-        None => dialoguer::Input::<String>::new()
-            .with_prompt("Commit message")
-            .interact_text()?,
+        None => {
+            let t = Text::new("Commit message")
+                .placeholder("feat: what changed")
+                .help(format!(
+                    "Commits {} file(s) with this message.",
+                    files.len()
+                ))
+                .command("git commit -m \"{}\"");
+            let Some(m) = prompt::text(&app(), t)? else {
+                log("\x1b[33mAborted.\x1b[39m");
+                return Ok(());
+            };
+            m
+        }
     };
     if msg.trim().is_empty() {
         bail!("empty commit message");
@@ -383,6 +425,35 @@ fn manual(cwd: &Path, files: &[String], yes: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proceed_confirm_lists_every_proposal() {
+        let commits = vec![
+            Proposal {
+                message: "feat: a".into(),
+                files: vec!["src/a.rs".into(), "src/b.rs".into()],
+                changelog: Some("Added a".into()),
+            },
+            Proposal {
+                message: "docs: b".into(),
+                files: vec!["README.md".into()],
+                changelog: None,
+            },
+        ];
+        let c = proceed_confirm(&commits);
+        assert!(c.default && c.esc_no);
+        assert_eq!(
+            c.detail,
+            [
+                "1. feat: a",
+                "     src/a.rs",
+                "     src/b.rs",
+                "     changelog: Added a",
+                "2. docs: b",
+                "     README.md",
+            ]
+        );
+        assert!(proposal_lines(&[]).is_empty());
+    }
     #[test]
     fn types_and_status() {
         assert_eq!(commit_type("feat(ui): x"), "feat");

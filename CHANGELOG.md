@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The `fsr` menu no longer lists `run`, `run-s` and `run-p`. They need arguments, so picking them from the menu did nothing; they still work on the command line.
+- The bare `fsr` menu is now a two-pane dashboard in colour: categories (🚀 Run, 📦 Project, 🔧 Tools, 🧩 Plugins) on the left, commands with emoji on the right, and a header with the project, fsr version and fscripts.md task count. Every built-in command has a one-letter shortcut (`s` start, `l` list, `d` doctor…), `1`–`3` pick a category (`1`–`4` when plugins are installed), `/` searches with Tab completion, `y` copies the command, `?` lists every shortcut, and `q` or `Esc` quits. Set `NO_COLOR` or `FSR_COLOR=none|16|256|truecolor` to change the colours.
+- Typing no longer filters the `fsr` menu directly (changes the 7.7.12 behaviour): letters are shortcuts now, press `/` to search.
+- `fsr start` now opens the same dashboard: ★ Recent first, then one group per fscripts.md category with an emoji (🔨 Build, 🧪 Testing…). The right pane shows each task's description, the detail strip its script, and the footer the exact `fsr run <task>` command (with `--env` when needed) that `y` copies. `1`–`9` pick a group and `/` searches every task.
+- `fsr list`, `fsr scripts` and the file pickers (`encrypt`, `decrypt`, `toc-file`) now use the same look as a search list: they open straight in search with a ghost completion (Tab), an `n/total` count, result columns, a shortcut bar and the command (`fsr run <task>`, `yarn <script>` or the file path) in the footer.
+- Pickers show a coloured frame with emoji and symbols, and adapt to small terminals. Mouse clicks and the wheel still work.
+- `Esc` now goes back to the `fsr` menu instead of quitting when you opened a screen from it (`start`, `list`, `scripts`, `toc-file`, the encryption file picker, and the first question of `encryption`, `bump`, `generate`, `completion`, `agents` and `greet`). The menu comes back with the same command selected. On fsr screens `q` and `Ctrl+C` still quit, and screens opened from the command line (`fsr list`…) still exit on `Esc`.
+- Every question fsr asks (which direction, which files, the secret key, overwrite and publish confirmations, bump kind, branch name, commit message, untracked files and more) now uses the same framed screens as the menu, with a shortcut bar, the equivalent command in the footer and a one-line receipt afterwards. Secret keys show only dots and are never printed. `Esc` goes back to the menu from questions asked before anything changes; `q` and `Ctrl+C` stop the command right there (exit code 1, as before), so nothing more is written. fsr no longer uses the old plain prompts.
+- fsr pickers now exit when fsr receives SIGTERM or SIGHUP (for example when the terminal window closes), with the terminal restored. Before, a picker ignored the signal and could keep running.
+
 ## [7.7.12] - 2026-12-08
 
 - The `fsr` command menu can now be filtered by typing, with Tab to complete and Esc to clear.

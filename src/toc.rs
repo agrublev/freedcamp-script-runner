@@ -194,17 +194,38 @@ pub fn generate_fscripts(scripts: &[(String, String)]) -> String {
     md
 }
 
+/// The danger `Overwrite fscripts.md?` question of `fsr generate`.
+pub fn overwrite_confirm() -> crate::ui::prompt::Confirm {
+    crate::ui::prompt::Confirm::new("Overwrite fscripts.md?")
+        .danger(true)
+        .default(false)
+        .detail([
+            "fscripts.md already exists in this folder.",
+            "Yes replaces it with tasks generated from package.json; your edits are lost.",
+        ])
+        .commands(Some("fsr generate --yes".into()), None)
+}
+
 pub fn cmd_generate(root: &Path, yes: bool) -> Result<()> {
     let target = root.join("fscripts.md");
-    if target.exists()
-        && !yes
-        && !dialoguer::Confirm::new()
-            .with_prompt("fscripts.md already exists. Do you want to overwrite it?")
-            .default(false)
-            .interact()?
-    {
-        eprintln!("Generation cancelled.");
-        return Ok(());
+    if target.exists() && !yes {
+        use crate::ui::{nav, prompt};
+        let app = prompt::App::new("Generate")
+            .icon("🌱")
+            .tip("writes fscripts.md from the package.json scripts")
+            .back(nav::from_menu())
+            .no_tty("Pass --yes to overwrite it.");
+        match prompt::confirm(&app, overwrite_confirm())? {
+            None => {
+                nav::unless_back(|| eprintln!("Generation cancelled."));
+                return Ok(());
+            }
+            Some(false) => {
+                eprintln!("Generation cancelled.");
+                return Ok(());
+            }
+            Some(true) => {}
+        }
     }
     fsutil::write_atomic(
         &target,
@@ -217,6 +238,13 @@ pub fn cmd_generate(root: &Path, yes: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overwrite_confirm_is_danger_default_no() {
+        let c = overwrite_confirm();
+        assert_eq!(c.question, "Overwrite fscripts.md?");
+        assert!(c.danger && !c.default && !c.esc_no);
+        assert!(c.detail[0].contains("already exists"));
+    }
     #[test]
     fn slug_rules() {
         assert_eq!(slugify("fun:console", 0), "funconsole");

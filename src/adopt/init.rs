@@ -18,11 +18,23 @@ pub struct InitOpts {
 
 const FSCRIPTS: &str = "fscripts.md";
 
-fn ask(prompt: &str, default: bool) -> Result<bool> {
-    Ok(dialoguer::Confirm::new()
-        .with_prompt(prompt)
+/// A yes/no question of `fsr init`: Esc answers No; q / Ctrl+C / a signal
+/// return the [`prompt::Quit`](crate::ui::prompt::Quit) error, which stops
+/// `fsr init` before its next question.
+fn ask(question: &str, default: bool) -> Result<bool> {
+    use crate::ui::prompt;
+    let app = prompt::App::new("Init")
+        .icon("🌱")
+        .tip("turns package.json scripts into fscripts.md")
+        .no_tty("Pass --yes, or the flag for this option.");
+    Ok(prompt::confirm(&app, ask_confirm(question, default))?.unwrap_or(false))
+}
+
+/// The spec of an [`ask`] question.
+pub fn ask_confirm(question: &str, default: bool) -> crate::ui::prompt::Confirm {
+    crate::ui::prompt::Confirm::new(question)
         .default(default)
-        .interact()?)
+        .esc_no()
 }
 
 fn log(m: &str) {
@@ -190,6 +202,14 @@ pub fn cmd_sync(cwd: &Path, check: bool, yes: bool, tty: bool) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ask_confirm_esc_answers_no() {
+        let c = super::ask_confirm("Add a badge?", false);
+        assert_eq!(c.question, "Add a badge?");
+        assert!(c.esc_no && !c.default && !c.danger);
+        assert!(super::ask_confirm("x", true).default);
+    }
+
     fn project(scripts: &str) -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(

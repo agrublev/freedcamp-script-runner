@@ -3,8 +3,9 @@
 //! (argument arrays) and any failure is a non-zero exit.
 
 use crate::fsutil;
+use crate::ui::nav;
+use crate::ui::prompt::{self, App, Choice, Confirm, Text};
 use anyhow::{Context, Result, bail};
-use dialoguer::{Confirm, Input, Select};
 use std::path::Path;
 use std::process::Command;
 
@@ -49,15 +50,104 @@ pub fn cmd_branch(cwd: &Path) -> Result<()> {
     if current_branch(cwd)? != "Development" {
         return Ok(());
     }
-    eprintln!("\x1b[1;4;31mDO NO MAKE CHANGES IN DEV!\x1b[0m");
-    let name: String = Input::new()
-        .with_prompt("Name new feature branch (or type cancel)")
-        .interact_text()?;
+    if !prompt::is_interactive() {
+        eprintln!("\x1b[1;4;31mDO NO MAKE CHANGES IN DEV!\x1b[0m");
+    }
+    let app = App::new("Branch")
+        .icon("🌿")
+        .tip("work on a feature branch, never on Development")
+        .status("on Development")
+        .no_tty("Create the branch with `git checkout -b <name>`.");
+    let Some(name) = prompt::text(&app, branch_text())? else {
+        println!("Cancelled — no branch created.");
+        return Ok(());
+    };
     if name != "Development" && name != "cancel" && !name.trim().is_empty() {
         run("git", &["checkout", "-b", name.trim()], cwd)?;
         eprintln!("New branch {} created", name.trim());
     }
     Ok(())
+}
+
+/// The `Name new feature branch` question.
+pub fn branch_text() -> Text {
+    Text::new("Name new feature branch")
+        .placeholder("feat/my-change")
+        .warn("DO NO MAKE CHANGES IN DEV!")
+        .help("Creates the branch with git checkout -b <name>.")
+        .help("Type cancel (or press Esc) to stay on Development.")
+        .command("git checkout -b {}")
+}
+
+/// The bump kinds, in menu order.
+pub const BUMP_KINDS: [&str; 3] = ["patch", "minor", "major"];
+
+/// `current` bumped by `kind` (`1.2.3` → patch `1.2.4`, minor `1.3.0`,
+/// major `2.0.0`); `None` when `current` is not a plain `x.y.z`.
+pub fn next_version(current: &str, kind: &str) -> Option<String> {
+    let mut parts = current.trim().trim_start_matches('v').split('.');
+    let mut n = || parts.next()?.parse::<u64>().ok();
+    let (ma, mi, pa) = (n()?, n()?, n()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    match kind {
+        "patch" => Some(format!("{ma}.{mi}.{}", pa + 1)),
+        "minor" => Some(format!("{ma}.{}.0", mi + 1)),
+        "major" => Some(format!("{}.0.0", ma + 1)),
+        _ => None,
+    }
+}
+
+/// The `How big of a bump is this?` choices; summaries preview
+/// `current → next` when `current` parses.
+pub fn bump_choices(current: Option<&str>) -> Vec<Choice> {
+    let plain = [
+        (
+            "🩹",
+            "Bug fixes only",
+            "Bumps the last number: fixes that change no behaviour users rely on.",
+        ),
+        (
+            "✨",
+            "New features, nothing breaks",
+            "Bumps the middle number and resets the last: new, backwards-compatible features.",
+        ),
+        (
+            "💥",
+            "Breaking changes",
+            "Bumps the first number and resets the others: changes that can break users.",
+        ),
+    ];
+    BUMP_KINDS
+        .iter()
+        .zip(plain)
+        .zip(['p', 'm', 'M'])
+        .map(|((kind, (icon, text, detail)), key)| {
+            let summary = match current.and_then(|c| next_version(c, kind).map(|n| (c, n))) {
+                Some((c, n)) => format!("{} → {n}  {text}", c.trim()),
+                None => text.to_string(),
+            };
+            Choice::new(*kind)
+                .icon(icon)
+                .summary(summary)
+                .detail(detail)
+                .hotkey(key)
+                .command(format!("fsr bump --type {kind}"))
+        })
+        .collect()
+}
+
+fn bump_app(version: &str) -> App {
+    let status = if version.is_empty() {
+        String::new()
+    } else {
+        format!("v{version}")
+    };
+    App::new("Bump")
+        .icon("📦")
+        .tip("sets the new version in package.json (and Cargo.toml)")
+        .status(status)
 }
 
 /// Set `[package] version` in Cargo.toml (and the package's Cargo.lock entry)
@@ -113,22 +203,51 @@ pub fn cmd_bump(cwd: &Path, kind: Option<String>, skip_git: bool) -> Result<()> 
     if !pkg.exists() {
         bail!("Cannot find package.json file in the current directory");
     }
-    let kinds = ["patch", "minor", "major"];
+    let current = fsutil::read_json(&pkg)
+        .ok()
+        .and_then(|v| v["version"].as_str().map(String::from))
+        .unwrap_or_default();
+    // Nothing has run before these two questions: Esc goes back to the menu.
+    let app = bump_app(&current).back(nav::from_menu());
     let kind = match kind {
-        Some(k) if kinds.contains(&k.as_str()) => k,
+        Some(k) if BUMP_KINDS.contains(&k.as_str()) => k,
         Some(k) => bail!("unknown bump type {k}"),
-        None => kinds[Select::new()
-            .with_prompt("How big of a bump is this?")
-            .items(kinds)
-            .default(0)
-            .interact()?]
-        .to_string(),
+        None => {
+            let app = app
+                .clone()
+                .no_tty("Pass the bump type: `fsr bump --type patch|minor|major`.");
+            let q = "How big of a bump is this?";
+            match prompt::select(&app, q, bump_choices(Some(&current)), 0)? {
+                Some(i) => BUMP_KINDS[i].to_string(),
+                None => {
+                    nav::unless_back(|| println!("Bump cancelled."));
+                    return Ok(());
+                }
+            }
+        }
     };
-    let tag = !skip_git
-        && Confirm::new()
-            .with_prompt("Add git tag?")
+    let tag = if skip_git {
+        false
+    } else {
+        let c = Confirm::new("Add git tag?")
             .default(false)
-            .interact()?;
+            .detail([
+                format!("Yes commits the {kind} bump, tags it and pushes the tags to origin."),
+                "No only changes the version files.".to_string(),
+            ])
+            .commands(
+                Some(format!("fsr bump --type {kind}")),
+                Some(format!("fsr bump --type {kind} --skip-git")),
+            );
+        let app = app.no_tty("Pass --skip-git to bump without a tag prompt.");
+        match prompt::confirm(&app, c)? {
+            Some(t) => t,
+            None => {
+                nav::unless_back(|| println!("Bump cancelled."));
+                return Ok(());
+            }
+        }
+    };
     run(
         "yarn",
         &[
@@ -147,10 +266,18 @@ pub fn cmd_bump(cwd: &Path, kind: Option<String>, skip_git: bool) -> Result<()> 
         println!("Cargo.toml version -> {version}");
     }
     if tag {
-        let desc: String = Input::new()
-            .with_prompt("Describe what was changed (optional)")
+        // `yarn version` already ran: Esc skips (empty description).
+        let t = Text::new("Describe what was changed")
             .allow_empty(true)
-            .interact_text()?;
+            .help("Optional: added under VERSION x.y.z in the tag commit message.")
+            .help("Leave it empty or press Esc to skip it.")
+            .esc_skip();
+        let Some(desc) = prompt::text(&bump_app(&version), t)? else {
+            // Ctrl+C: stop before anything is committed.
+            println!("Tag cancelled — the version files changed but nothing was committed.");
+            println!("\nNew version: {version}\n");
+            return Ok(());
+        };
         let mut msg = format!("VERSION {version}");
         if !desc.trim().is_empty() {
             msg.push_str(&format!("\n\n{}", desc.trim()));
@@ -244,6 +371,52 @@ pub fn cmd_commit(cwd: &Path, yes: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn next_version_bumps_each_part() {
+        assert_eq!(next_version("1.2.3", "patch").as_deref(), Some("1.2.4"));
+        assert_eq!(next_version("1.2.3", "minor").as_deref(), Some("1.3.0"));
+        assert_eq!(next_version("1.2.3", "major").as_deref(), Some("2.0.0"));
+        assert_eq!(
+            next_version(" v7.7.12 ", "patch").as_deref(),
+            Some("7.7.13")
+        );
+        for bad in ["", "1.2", "1.2.3.4", "1.2.3-beta.1", "x.y.z"] {
+            assert_eq!(next_version(bad, "patch"), None, "{bad}");
+        }
+        assert_eq!(next_version("1.2.3", "huge"), None);
+    }
+    #[test]
+    fn bump_choices_preview_the_next_version() {
+        let c = bump_choices(Some("1.2.3"));
+        let labels: Vec<_> = c.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, BUMP_KINDS);
+        assert!(
+            c[0].summary.starts_with("1.2.3 → 1.2.4"),
+            "{}",
+            c[0].summary
+        );
+        assert!(c[1].summary.starts_with("1.2.3 → 1.3.0"));
+        assert!(c[2].summary.starts_with("1.2.3 → 2.0.0"));
+        assert_eq!(c[1].command.as_deref(), Some("fsr bump --type minor"));
+        let keys: Vec<_> = c.iter().map(|c| c.hotkey).collect();
+        assert_eq!(keys, [Some('p'), Some('m'), Some('M')]);
+    }
+    #[test]
+    fn bump_choices_fall_back_to_plain_text() {
+        for cur in [None, Some(""), Some("1.0.0-rc.1")] {
+            let c = bump_choices(cur);
+            assert_eq!(c[0].summary, "Bug fixes only", "{cur:?}");
+            assert!(!c[2].summary.contains('→'));
+        }
+    }
+    #[test]
+    fn branch_text_warns_and_rejects_empty() {
+        let t = branch_text();
+        assert_eq!(t.question, "Name new feature branch");
+        assert_eq!(t.warn, ["DO NO MAKE CHANGES IN DEV!"]);
+        assert!(!t.allow_empty && !t.esc_skip);
+        assert!(t.help.iter().any(|h| h.contains("cancel")));
+    }
     #[test]
     fn sync_cargo_version_updates_toml_and_lock() {
         let d = tempfile::tempdir().unwrap();
