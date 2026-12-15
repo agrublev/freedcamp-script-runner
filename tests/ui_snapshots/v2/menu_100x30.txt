@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12                                ● fscripts.md · 13 tasks · 6 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner                        │
+│ Tip: fsr run <task> runs a task directly                                                         │
+├─────────────────────────────┬────────────────────────────────────────────────────────────────────┤
+│ CATEGORIES [1-4]            │ COMMANDS [→ / Enter]                                               │
+│ ─────────────────────────── │ ────────────────────────────────────────────────────────────────── │
+│ ▹ 1 🚀 Run                  │ ▸ 🎬 start    Choose a category then a task to run interactiv… [s] │
+│   2 📦 Project              │   📋 list     Select any task with text autocompletion         [l] │
+│   3 🔧 Tools                │   📜 scripts  Choose a script from package.json                [n] │
+│   4 🧩 Plugins              │                                                                    │
+│                             │                                                                    │
+│                             │                                                                    │
+│                             │                                                                    │
+│                             │                                                                    │
+│                             │                                                                    │
+│                             │                                                                    │
+│                             │                                                                    │
+│                             │ ────────────────────────────────────────────────────────────────── │
+│                             │ Choose a category then a task to run interactively                 │
+│                             │                                                                    │
+├─────────────────────────────┴────────────────────────────────────────────────────────────────────┤
+│ [Enter] Run  [/] Search  [?] Help  [q] Quit  [1-4] Group  [←→] Pane  [y] Copy cmd                │
+│ [PgUp/PgDn] Page  [Home/End] First/Last                                                          │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Welcome! Press [/] to search, [?] for shortcuts.                                     │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND  [y] Copy                                                                              │
+│ $ fsr start                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

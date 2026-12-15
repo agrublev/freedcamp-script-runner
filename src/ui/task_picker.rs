@@ -1,43 +1,19 @@
-//! Port of `lib/ui/TaskPicker.js` (used by `fsr start`).
+//! `fsr start`: the task dashboard (SPEC §1, §5). A thin layer over
+//! [`Dashboard`]: "★ Recent" first (when there are recent tasks), then one
+//! group per fscripts.md category with an emoji chosen from its name. Enter,
+//! a click or a search hit returns the task name, exactly as before.
 
-use super::*;
-use crate::parse::{Category, Parsed};
+use super::chrome::Status;
+use super::clipboard::Copier;
+use super::dashboard::{Context, Dashboard, Entry, Group, Labels};
+use super::menu::MenuContext;
+use super::theme::{Role, Theme};
+use super::{Input, Picker};
+use crate::parse::{Parsed, Task};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Kind {
-    Section,
-    Gap,
-    Recent,
-    Task,
-    Cat(usize),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Item {
-    pub kind: Kind,
-    pub label: String,
-    pub sublabel: String,
-    pub value: String,
-    /// Full task description (for Tab-expand).
-    pub desc: String,
-}
-
-impl Item {
-    pub fn sel(&self) -> bool {
-        !matches!(self.kind, Kind::Section | Kind::Gap)
-    }
-    fn plain(kind: Kind, label: &str) -> Self {
-        Item {
-            kind,
-            label: label.into(),
-            sublabel: String::new(),
-            value: String::new(),
-            desc: String::new(),
-        }
-    }
-}
-
-/// `"name   ~   sub"` → (label, sublabel)
+/// `"name   ~   sub"` → (label, sublabel). Also used by the autocomplete.
 pub fn parse_opt(opt: &str) -> (String, String) {
     match opt.split_once("   ~   ") {
         Some((a, b)) => (a.trim().into(), b.trim().into()),
@@ -45,526 +21,360 @@ pub fn parse_opt(opt: &str) -> (String, String) {
     }
 }
 
-fn task_items(cat: &Category, max_sub: isize) -> Vec<Item> {
-    cat.tasks
+/// Icon of the Recent group (tinted amber).
+pub const RECENT_ICON: &str = "★";
+/// Title of the group of tasks that sit before the first `# Category`.
+pub const ROOT_TITLE: &str = "Tasks";
+
+/// Group icons by keyword (SPEC §5), checked in order. A rule matches when
+/// a whole word of the group name equals one of its stems, case-insensitively
+/// (so "Docker" is not "doc" and "Functions" is not "fun"). Every icon is a
+/// single-codepoint, width-2 emoji.
+pub const GROUP_ICONS: &[(&[&str], &str)] = &[
+    (&["build", "builds", "compile"], "🔨"),
+    (&["dev", "develop", "development"], "💻"),
+    (&["start", "run", "serve"], "🚀"),
+    (&["test", "tests", "testing"], "🧪"),
+    (&["release", "releases", "publish"], "📦"),
+    (&["deploy", "deploys", "deployment"], "🚢"),
+    (&["doc", "docs", "documentation"], "📚"),
+    (&["web", "website", "site"], "🌐"),
+    (&["lint", "format", "fmt"], "🧹"),
+    (&["db", "database", "data"], "💾"),
+    (&["fun"], "🎉"),
+    (&["clean", "cleanup"], "🧽"),
+    (&["security", "encrypt", "encryption", "secrets"], "🔐"),
+    (&["ci"], "🤖"),
+    (&["docker"], "🐳"),
+];
+
+/// Icons cycled through by groups no keyword matches.
+pub const DEFAULT_ICONS: [&str; 5] = ["📁", "🧩", "🔧", "🎯", "📌"];
+
+/// The keyword icon of a group name, if any.
+pub fn keyword_icon(title: &str) -> Option<&'static str> {
+    let lower = title.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    GROUP_ICONS
         .iter()
+        .find(|(keys, _)| keys.iter().any(|k| words.contains(k)))
+        .map(|(_, icon)| *icon)
+}
+
+/// Icons for group names in order: keyword icons, else the next default.
+pub fn group_icons<'a>(titles: impl IntoIterator<Item = &'a str>) -> Vec<&'static str> {
+    let mut n = 0;
+    titles
+        .into_iter()
         .map(|t| {
-            let name = t.name.trim().to_string();
-            let sub = if t.description.is_empty() {
-                String::new()
-            } else {
-                js_slice_to(
-                    t.description.replace('\n', " ").trim(),
-                    max_sub - name.chars().count() as isize,
-                )
-            };
-            Item {
-                kind: Kind::Task,
-                label: name.clone(),
-                sublabel: sub,
-                value: name,
-                desc: t.description.clone(),
-            }
+            keyword_icon(t).unwrap_or_else(|| {
+                n += 1;
+                DEFAULT_ICONS[(n - 1) % DEFAULT_ICONS.len()]
+            })
         })
         .collect()
 }
 
-pub fn build_main(p: &Parsed, recents: &[String], columns: u16) -> Vec<Item> {
-    let mut list = Vec::new();
-    if !recents.is_empty() {
-        list.push(Item::plain(Kind::Section, "  ★ Recent"));
-        for r in recents {
-            let (label, sublabel) = parse_opt(r);
-            list.push(Item {
-                kind: Kind::Recent,
-                value: label.clone(),
-                label,
-                sublabel,
-                desc: String::new(),
-            });
-        }
-        list.push(Item::plain(Kind::Gap, ""));
-    }
-    if let Some(root) = p
-        .categories
+/// The command that runs `name` the way Enter does: the runner picks the
+/// first task with that name, so `--env <e>` is added when that task
+/// belongs to environment `e` (then `fsr run <name> --env <e>` picks it too).
+pub fn command_for(name: &str, all: &[Task]) -> String {
+    match all
         .iter()
-        .find(|c| c.name.is_empty())
-        .filter(|c| !c.tasks.is_empty())
+        .find(|t| t.name == name)
+        .and_then(|t| t.env.as_ref())
     {
-        list.push(Item::plain(Kind::Section, "▶  Tasks"));
-        list.extend(task_items(root, (columns as isize - 20).max(0)));
-        list.push(Item::plain(Kind::Gap, ""));
+        Some(env) => format!("fsr run {name} --env {env}"),
+        None => format!("fsr run {name}"),
     }
-    let named: Vec<(usize, &Category)> = p
-        .categories
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| !c.name.is_empty())
-        .collect();
-    if !named.is_empty() {
-        list.push(Item::plain(Kind::Section, "  ⬡ Categories"));
-        for (i, c) in named {
-            list.push(Item {
-                kind: Kind::Cat(i),
-                label: c.name.clone(),
-                sublabel: c.description.clone(),
-                value: String::new(),
-                desc: String::new(),
-            });
-        }
-    }
-    list
 }
 
-pub fn build_tasks(cat: &Category, columns: u16) -> Vec<Item> {
-    task_items(cat, (columns as isize - 15).max(0))
-}
-
-/// Substring hits keep their sections and order (as in JS); fuzzy-only hits
-/// (nucleo) follow under a "≈ Similar" section, best first.
-pub fn filter_list(list: &[Item], query: &str) -> Vec<Item> {
-    if query.is_empty() {
-        return list.to_vec();
-    }
-    let sel: Vec<&Item> = list.iter().filter(|i| i.sel()).collect();
-    let (exact, fuzzy) = super::fuzzy::rank(
-        query,
-        sel.iter().map(|i| (i.label.as_str(), i.sublabel.as_str())),
-    );
-    let exact: std::collections::HashSet<usize> = exact.into_iter().collect();
-    let mut out = Vec::new();
-    let mut section: Option<&Item> = None;
-    let mut si = 0;
-    for it in list {
-        if it.kind == Kind::Section {
-            section = Some(it);
+/// Remove CSI escape sequences (`ESC [ … final`) and any stray ESC.
+fn strip_csi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\u{1b}' {
+            out.push(c);
             continue;
         }
-        if !it.sel() {
-            continue;
-        }
-        si += 1;
-        if exact.contains(&(si - 1)) {
-            if let Some(s) = section.take() {
-                out.push(s.clone());
+        if it.peek() == Some(&'[') {
+            it.next();
+            while let Some(&n) = it.peek() {
+                it.next();
+                if ('\u{40}'..='\u{7e}').contains(&n) {
+                    break;
+                }
             }
-            out.push(it.clone());
         }
-    }
-    if !fuzzy.is_empty() {
-        out.push(Item::plain(Kind::Section, "  ≈ Similar"));
-        out.extend(fuzzy.iter().map(|&i| sel[i].clone()));
     }
     out
 }
 
-pub fn first_sel(list: &[Item]) -> usize {
-    list.iter().position(Item::sel).unwrap_or(0)
+/// One line of text: CSI stripped, whitespace collapsed.
+fn one_line(s: &str) -> String {
+    strip_csi(s)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-/// Wrap-around movement skipping sections/gaps.
-pub fn next_sel(list: &[Item], cur: usize, dir: isize) -> usize {
-    let n = list.len() as isize;
-    if n == 0 {
-        return cur;
+/// The dashboard entry of a task. When the name occurs more than once
+/// (`[env:…]` sections) everything comes from the first task with that name,
+/// the one the runner runs (see [`command_for`]).
+pub fn task_entry(t: &Task, all: &[Task]) -> Entry {
+    let name = t.name.trim();
+    let t = all.iter().find(|x| x.name == name).unwrap_or(t);
+    let desc = strip_csi(t.description.trim());
+    let summary = one_line(desc.lines().next().unwrap_or("")).replace('`', "");
+    let mut e = Entry::new(name)
+        .summary(summary)
+        .detail(desc.trim())
+        .command(command_for(name, all));
+    if !t.script.trim().is_empty() {
+        e = e.code(t.lang.clone().unwrap_or_default(), t.script.clone());
     }
-    let mut i = cur as isize;
-    for _ in 0..n {
-        i = (i + dir + n) % n;
-        if list[i as usize].sel() {
-            return i as usize;
+    e
+}
+
+/// Recent entries from `"name   ~   when"` options (newest first). A name
+/// with no task left in fscripts.md still shows, without detail or code.
+fn recent_entries(p: &Parsed, recents: &[String]) -> Vec<Entry> {
+    recents
+        .iter()
+        .map(|r| {
+            let (name, when) = parse_opt(r);
+            let e = match p.all_tasks.iter().find(|t| t.name.trim() == name) {
+                Some(t) => task_entry(t, &p.all_tasks),
+                None => Entry::new(name.clone()).command(command_for(&name, &p.all_tasks)),
+            };
+            e.meta(when)
+        })
+        .filter(|e| !e.name.is_empty())
+        .collect()
+}
+
+/// Recent (when non-empty, left out of search: its tasks are searched in
+/// their own groups), then one group per category.
+pub fn groups(p: &Parsed, recents: &[String]) -> Vec<Group> {
+    let mut out = Vec::new();
+    let recent = recent_entries(p, recents);
+    if !recent.is_empty() {
+        let mut g = Group::new(RECENT_ICON, "Recent", recent);
+        g.tint = Some(Role::Warn);
+        g.skip_search = true;
+        out.push(g);
+    }
+    let title = |n: &str| {
+        if n.trim().is_empty() {
+            ROOT_TITLE.to_string()
+        } else {
+            n.trim().to_string()
         }
+    };
+    let titles: Vec<String> = p.categories.iter().map(|c| title(&c.name)).collect();
+    let icons = group_icons(titles.iter().map(String::as_str));
+    for ((c, t), icon) in p.categories.iter().zip(titles).zip(icons) {
+        let items = c
+            .tasks
+            .iter()
+            .map(|x| task_entry(x, &p.all_tasks))
+            .collect();
+        out.push(Group::new(icon, t, items));
     }
-    cur
+    out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Screen {
-    Main,
-    Tasks(usize),
+/// Header: the project as in the menu, row 3 = the last run task.
+pub fn context(ctx: &MenuContext, recents: &[String]) -> Context {
+    let status = match ctx.fscripts {
+        Some((t, g)) => Status {
+            ok: true,
+            text: format!("fscripts.md · {t} tasks · {g} groups"),
+        },
+        None => Status {
+            ok: false,
+            text: "no fscripts.md".into(),
+        },
+    };
+    let last = recents.first().map(|r| parse_opt(r));
+    let third = match last {
+        Some((name, when)) if !name.is_empty() => {
+            let mut v = vec![
+                ("Last run: ".to_string(), Role::Muted),
+                (format!("{RECENT_ICON} {name}"), Role::Warn),
+            ];
+            if !when.is_empty() {
+                v.push((format!(" · {when}"), Role::Muted));
+            }
+            v
+        }
+        _ => vec![
+            ("Last run: ".into(), Role::Muted),
+            ("—".into(), Role::Muted),
+        ],
+    };
+    Context {
+        title: "fsr script runner".into(),
+        version: ctx.version.clone(),
+        status,
+        project: ctx.project.clone(),
+        path: ctx.path.clone(),
+        third,
+    }
 }
 
+fn labels() -> Labels {
+    Labels {
+        empty: "No tasks in this group".into(),
+        ..Labels::default()
+    }
+}
+
+/// The `fsr start` picker: a thin wrapper over [`Dashboard`].
 pub struct TaskPicker {
-    pub parsed: Parsed,
-    pub recents: Vec<String>,
-    pub screen: Screen,
-    pub expanded: bool,
-    pub query: String,
-    pub m_idx: usize,
-    pub t_idx: usize,
-    pub columns: u16,
-    scroll: usize,
+    dash: Dashboard,
 }
 
 impl TaskPicker {
-    pub fn new(parsed: Parsed, recents: Vec<String>, columns: u16) -> Self {
-        let mut p = TaskPicker {
-            parsed,
-            recents,
-            screen: Screen::Main,
-            expanded: false,
-            query: String::new(),
-            m_idx: 0,
-            t_idx: 0,
-            columns,
-            scroll: 0,
-        };
-        p.m_idx = first_sel(&p.unfiltered());
-        p
+    /// A task dashboard over `parsed`. `recents` are `"name   ~   when"`
+    /// options, newest first (`picker::recent_options`). Uses the detected
+    /// theme and a copier that copies nothing.
+    pub fn new(parsed: &Parsed, recents: &[String], ctx: &MenuContext) -> Self {
+        let dash = Dashboard::new(groups(parsed, recents), context(ctx, recents), labels());
+        Self { dash }
     }
-    fn unfiltered(&self) -> Vec<Item> {
-        match self.screen {
-            Screen::Main => build_main(&self.parsed, &self.recents, self.columns),
-            Screen::Tasks(c) => build_tasks(&self.parsed.categories[c], self.columns),
-        }
+    /// Use an explicit theme.
+    pub fn with_theme(mut self, t: Theme) -> Self {
+        self.dash = self.dash.with_theme(t);
+        self
     }
-    pub fn list(&self) -> Vec<Item> {
-        filter_list(&self.unfiltered(), &self.query)
+    /// Use `c` for the `y` key.
+    pub fn with_copier(mut self, c: Copier) -> Self {
+        self.dash = self.dash.with_copier(c);
+        self
     }
-    pub fn idx(&self) -> usize {
-        if self.screen == Screen::Main {
-            self.m_idx
-        } else {
-            self.t_idx
-        }
+    /// Use `clock` for status-line times.
+    pub fn with_clock(mut self, clock: fn() -> String) -> Self {
+        self.dash = self.dash.with_clock(clock);
+        self
     }
-    fn set_idx(&mut self, i: usize) {
-        if self.screen == Screen::Main {
-            self.m_idx = i
-        } else {
-            self.t_idx = i
-        }
+    /// Opened from the menu: Esc goes back (see [`Dashboard::with_back`]).
+    pub fn with_back(mut self, back: bool) -> Self {
+        self.dash = self.dash.with_back(back);
+        self
     }
-    /// The `useEffect` that re-targets the selection after list changes.
-    fn fixup(&mut self) {
-        let list = self.list();
-        let cur = self.idx();
-        let i = if list.get(cur).is_some_and(Item::sel) {
-            cur.min(list.len().saturating_sub(1))
-        } else {
-            first_sel(&list)
-        };
-        self.set_idx(i);
-    }
-    fn open_cat(&mut self, c: usize) {
-        self.screen = Screen::Tasks(c);
-        self.query.clear();
-        self.t_idx = first_sel(&build_tasks(&self.parsed.categories[c], self.columns));
-        self.scroll = 0;
-    }
-    fn activate(&mut self, it: &Item) -> Option<Option<String>> {
-        if let Kind::Cat(c) = it.kind {
-            self.open_cat(c);
-            None
-        } else {
-            Some(Some(it.value.clone()))
-        }
-    }
-
-    /// (top row, height) of every item in the scroll content.
-    fn layout(&self, list: &[Item], cw: u16) -> Vec<(usize, Vec<Row>)> {
-        let idx = self.idx();
-        let mut out = Vec::new();
-        let mut top = 0;
-        for (i, it) in list.iter().enumerate() {
-            let rows = self.item_rows(it, i, i == idx, cw);
-            let h = rows.len();
-            out.push((top, rows));
-            top += h;
-        }
-        out
-    }
-
-    fn item_rows(&self, it: &Item, i: usize, sel: bool, cw: u16) -> Vec<Row> {
-        let cw = cw as usize;
-        match it.kind {
-            Kind::Section => {
-                let mut v = Vec::new();
-                if i > 0 {
-                    v.push(Row::blank());
-                }
-                v.push(Row::blank().push(
-                    0,
-                    &it.label,
-                    Style::new().fg(rgb(0x16CCDB)).add_modifier(Modifier::BOLD),
-                ));
-                v
-            }
-            Kind::Gap => vec![Row::blank()],
-            _ => {
-                let color = if sel {
-                    rgb(0xA2ED5F)
-                } else {
-                    match it.kind {
-                        Kind::Recent => rgb(0xED9F5F),
-                        Kind::Cat(_) => rgb(0x33C729),
-                        _ => WHITE,
-                    }
-                };
-                let mut ls = Style::new().fg(color);
-                if sel {
-                    ls = ls.add_modifier(Modifier::BOLD);
-                }
-                let ind = if sel {
-                    ("❯", Style::new().fg(CYAN_BRIGHT))
-                } else {
-                    (" ", Style::new().fg(GRAY))
-                };
-                let label = clip(&it.label, cw.saturating_sub(2));
-                let show_sub = !self.expanded && !it.sublabel.is_empty();
-                // When the row overflows, ink's flex layout swallows the gap after
-                // the indicator (`❯Build ~ …`) and wraps the sublabel in its column.
-                let overflow =
-                    show_sub && 2 + width(&label) + 1 + width(&format!("~ {}", it.sublabel)) > cw;
-                let lx = if overflow { 1 } else { 2 };
-                let mut first = Row::blank().push(0, ind.0, ind.1).push(lx, &label, ls);
-                let mut rows = Vec::new();
-                if show_sub {
-                    let x = lx as usize + width(&label) + 1;
-                    let lines = wrap(&format!("~ {}", it.sublabel), cw.saturating_sub(x));
-                    for (n, l) in lines.into_iter().enumerate() {
-                        let st = dim().fg(GRAY);
-                        if n == 0 {
-                            first = first.push(x as u16, l, st);
-                        } else {
-                            rows.push(Row::blank().push(x as u16, l, st));
-                        }
-                    }
-                }
-                rows.insert(0, first);
-                if sel && self.expanded && it.kind == Kind::Task && !it.desc.trim().is_empty() {
-                    for l in wrap(it.desc.trim(), cw.saturating_sub(2)) {
-                        rows.push(Row::blank().push(2, l, Style::new().fg(GRAY)));
-                    }
-                    rows.push(Row::blank());
-                }
-                rows
-            }
-        }
-    }
-
-    /// Content rect + list viewport (y, height) for an area.
-    fn geometry(area: Rect) -> (Rect, u16, u16) {
-        let c = Rect::new(
-            area.x + 2,
-            area.y + 1,
-            area.width.saturating_sub(4),
-            area.height.saturating_sub(2),
-        );
-        let list_y = c.y + 6;
-        let list_h = c.height.saturating_sub(6 + 2);
-        (c, list_y, list_h)
+    /// The underlying dashboard (state inspection in tests).
+    pub fn dashboard(&self) -> &Dashboard {
+        &self.dash
     }
 }
 
 impl Picker for TaskPicker {
     type Out = String;
-
-    fn screen_id(&self) -> u64 {
-        match self.screen {
-            Screen::Main => 0,
-            Screen::Tasks(c) => c as u64 + 1,
-        }
-    }
-
     fn handle(&mut self, input: Input, area: Rect) -> Option<Option<String>> {
-        self.columns = area.width;
-        let list = self.list();
-        let idx = self.idx();
-        match input {
-            Input::Click(row) => {
-                let (c, ly, lh) = Self::geometry(area);
-                if row < ly || row >= ly + lh {
-                    return None;
-                }
-                let content_row = (row - ly) as usize + self.scroll;
-                let lay = self.layout(&list, c.width);
-                let hit = lay
-                    .iter()
-                    .position(|(top, rows)| content_row >= *top && content_row < top + rows.len());
-                if let Some(i) = hit.filter(|i| list[*i].sel()) {
-                    let it = list[i].clone();
-                    return self.activate(&it);
-                }
-                None
-            }
-            Input::ScrollUp => {
-                self.expanded = false;
-                self.set_idx(next_sel(&list, idx, -1));
-                None
-            }
-            Input::ScrollDown => {
-                self.expanded = false;
-                self.set_idx(next_sel(&list, idx, 1));
-                None
-            }
-            Input::Tab => {
-                self.expanded = !self.expanded;
-                None
-            }
-            Input::Backspace => {
-                self.query.pop();
-                self.set_idx(0);
-                self.expanded = false;
-                self.fixup();
-                None
-            }
-            Input::Char(ch) => {
-                self.query.push(ch);
-                self.set_idx(0);
-                self.expanded = false;
-                self.fixup();
-                None
-            }
-            Input::Up => {
-                self.expanded = false;
-                self.set_idx(next_sel(&list, idx, -1));
-                None
-            }
-            Input::Down => {
-                self.expanded = false;
-                self.set_idx(next_sel(&list, idx, 1));
-                None
-            }
-            Input::Enter => {
-                let it = list.get(idx).filter(|i| i.sel())?.clone();
-                self.activate(&it)
-            }
-            Input::Esc | Input::Left => {
-                if let Screen::Tasks(_) = self.screen {
-                    self.query.clear();
-                    self.screen = Screen::Main;
-                    self.scroll = 0;
-                    self.fixup();
-                    None
-                } else {
-                    Some(None)
-                }
-            }
-            Input::CtrlC => Some(None),
-            Input::Resize | Input::Other => None,
-        }
+        self.dash.handle(input, area)
     }
-
     fn render(&mut self, area: Rect, buf: &mut Buffer) {
-        self.columns = area.width;
-        if area.width < 12 || area.height < 10 {
-            return;
-        }
-        let c = frame(area, buf, rgb(0xCECFCF));
-        let (title, right, rs) = match self.screen {
-            Screen::Main => ("FSR Script Runner".to_string(), "q: quit ", dim()),
-            Screen::Tasks(i) => {
-                let n = &self.parsed.categories[i].name;
-                (
-                    if n.is_empty() {
-                        "Tasks".into()
-                    } else {
-                        n.clone()
-                    },
-                    "← Esc: back",
-                    dim().fg(rgb(0xA2ED5F)),
-                )
-            }
-        };
-        header(buf, c.x, c.y, c.width, 2, &title, right, rs, rgb(0x233866));
-        let div = (area.width as usize).saturating_sub(4).max(10);
-        divider(buf, c.x, c.y + 2, c.width, div);
-        let q = if self.query.is_empty() {
-            gap_row(&[
-                (
-                    "›",
-                    Style::new().fg(GREEN_BRIGHT).add_modifier(Modifier::BOLD),
-                ),
-                ("", Style::new()),
-                ("type to filter", dim()),
-            ])
-        } else {
-            gap_row(&[
-                (
-                    "›",
-                    Style::new().fg(GREEN_BRIGHT).add_modifier(Modifier::BOLD),
-                ),
-                (&self.query, Style::new().fg(WHITE)),
-            ])
-        };
-        q.draw(buf, c.x, c.y + 4, c.width);
-
-        let (_, ly, lh) = Self::geometry(area);
-        let list = self.list();
-        let lay = self.layout(&list, c.width);
-        if let Some((top, rows)) = lay.get(self.idx()) {
-            self.scroll = scroll_into_view(self.scroll, *top, rows.len(), lh as usize);
-        }
-        let mut y = 0usize;
-        for (_, rows) in &lay {
-            for r in rows {
-                if y >= self.scroll && y < self.scroll + lh as usize {
-                    r.draw(buf, c.x, ly + (y - self.scroll) as u16, c.width);
-                }
-                y += 1;
-            }
-        }
-        let fy = c.y + c.height - 1;
-        divider(buf, c.x, fy - 1, c.width, div);
-        let k = Style::new().fg(GREEN_BRIGHT).add_modifier(Modifier::BOLD);
-        let footer = match self.screen {
-            Screen::Tasks(_) => gap_row(&[
-                ("↑↓ navigate ", dim()),
-                ("↵", k),
-                (" select ", dim()),
-                ("⇥", Style::new().fg(CYAN_BRIGHT)),
-                (
-                    if self.expanded {
-                        " collapse "
-                    } else {
-                        " expand "
-                    },
-                    dim(),
-                ),
-                ("← Esc", Style::new().fg(YELLOW_BRIGHT)),
-                (" back", dim()),
-            ]),
-            Screen::Main => gap_row(&[
-                ("↑↓ navigate ", dim()),
-                ("↵", k),
-                (" select ", dim()),
-                ("Esc", Style::new().fg(YELLOW_BRIGHT)),
-                (" quit", dim()),
-            ]),
-        };
-        footer.draw(buf, c.x, fy, c.width);
+        self.dash.render(area, buf);
+    }
+    fn screen_id(&self) -> u64 {
+        self.dash.screen_id()
+    }
+    fn cancel(&self) -> super::nav::Cancel {
+        self.dash.cancel()
     }
 }
 
 #[cfg(test)]
-mod fuzzy_tests {
+mod tests {
     use super::*;
-    fn task(n: &str) -> Item {
-        Item {
-            kind: Kind::Task,
-            label: n.into(),
-            sublabel: String::new(),
-            value: n.into(),
-            desc: String::new(),
+
+    #[test]
+    fn keyword_icons_match_word_prefixes() {
+        assert_eq!(keyword_icon("Build"), Some("🔨"));
+        assert_eq!(keyword_icon("Development"), Some("💻"));
+        assert_eq!(keyword_icon("Testing"), Some("🧪"));
+        assert_eq!(keyword_icon("Website"), Some("🌐"));
+        assert_eq!(keyword_icon("CI pipelines"), Some("🤖"));
+        assert_eq!(keyword_icon("Specific"), None, "ci only as a whole word");
+        assert_eq!(
+            keyword_icon("Build and deploy"),
+            Some("🔨"),
+            "first rule wins"
+        );
+        assert_eq!(
+            group_icons(["Misc", "Build", "Other", "x"]),
+            ["📁", "🔨", "🧩", "🔧"]
+        );
+    }
+
+    #[test]
+    fn keyword_icons_match_whole_words_only() {
+        assert_eq!(keyword_icon("Docker"), Some("🐳"));
+        assert_eq!(keyword_icon("Docs"), Some("📚"));
+        assert_eq!(keyword_icon("Circle"), None);
+        assert_eq!(keyword_icon("Functions"), None);
+        assert_eq!(keyword_icon("Database"), Some("💾"));
+        let g = group_icons(["Circle", "Functions", "Docs", "Docker"]);
+        assert_eq!(g, ["📁", "🧩", "📚", "🐳"]);
+    }
+
+    fn task(name: &str, desc: &str, env: Option<&str>) -> Task {
+        Task {
+            name: name.into(),
+            description: desc.into(),
+            script: format!("echo {name}-{}", env.unwrap_or("none")),
+            lang: Some("bash".into()),
+            env: env.map(Into::into),
+            ..Task::default()
         }
     }
+
     #[test]
-    fn substring_hits_keep_sections_then_similar() {
-        let list = vec![
-            Item::plain(Kind::Section, "A"),
-            task("test:coverage"),
-            task("toc"),
-            Item::plain(Kind::Gap, ""),
-            Item::plain(Kind::Section, "B"),
-            task("tc"),
+    fn duplicate_names_use_the_task_the_runner_runs() {
+        let all = vec![
+            task("deploy", "to staging", Some("staging")),
+            task("deploy", "to production", Some("production")),
         ];
-        let names = |v: Vec<Item>| v.into_iter().map(|i| i.label).collect::<Vec<_>>();
-        assert_eq!(
-            names(filter_list(&list, "tc")),
-            vec!["B", "tc", "  ≈ Similar", "test:coverage", "toc"]
-        );
-        assert_eq!(names(filter_list(&list, "toc")), vec!["A", "toc"]);
-        assert_eq!(first_sel(&filter_list(&list, "tc")), 1);
+        // even when handed the second task, the entry is the first match
+        let e = task_entry(&all[1], &all);
+        assert_eq!(e.summary, "to staging");
+        assert_eq!(e.detail, "to staging");
+        assert_eq!(e.command, "fsr run deploy --env staging");
+        assert_eq!(e.code.unwrap().1, "echo deploy-staging");
+    }
+
+    #[test]
+    fn summary_is_one_clean_line_and_detail_keeps_backticks() {
+        let all = vec![task(
+            "t",
+            "\u{1b}[1mRuns\u{1b}[0m   the `suite`\t now\nSecond `line` here",
+            None,
+        )];
+        let e = task_entry(&all[0], &all);
+        assert_eq!(e.summary, "Runs the suite now");
+        assert!(!e.detail.contains('\u{1b}'), "{:?}", e.detail);
+        assert!(e.detail.contains("`suite`") && e.detail.contains("`line`"));
+        assert!(e.detail.starts_with("Runs"));
+    }
+
+    #[test]
+    fn icons_are_single_codepoint_width_two() {
+        use unicode_width::UnicodeWidthStr;
+        let all = GROUP_ICONS.iter().map(|x| x.1).chain(DEFAULT_ICONS);
+        for i in all {
+            assert_eq!(i.chars().count(), 1, "{i}");
+            assert_eq!(i.width(), 2, "{i}");
+        }
+    }
+
+    #[test]
+    fn parse_opt_splits() {
+        assert_eq!(parse_opt("a   ~   b c"), ("a".into(), "b c".into()));
+        assert_eq!(parse_opt(" a "), ("a".into(), String::new()));
     }
 }

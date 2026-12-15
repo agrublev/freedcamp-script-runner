@@ -26,8 +26,8 @@ fsr                 # open the interactive picker, pick a script, run it
 
 ## Key features
 
-- **Interactive picker** — `fsr` opens an arrow-key picker showing every script with its human-readable description
-- **Interactive navigation modes** — `fsr start` (browse by category) · `fsr scripts` (package.json scripts only) · `fsr list` (fuzzy search all tasks)
+- **Interactive picker** — `fsr` opens a colour two-pane dashboard with keyboard shortcuts (letters, `1`-`9`, `/` search with Tab completion, `y` copies the command, `?` help) showing every script with its human-readable description
+- **Interactive navigation modes** — `fsr start` (browse by group, two panes) · `fsr scripts` (package.json scripts only) · `fsr list` (fuzzy search all tasks)
 - **Full JavaScript blocks** — Write multi-line JavaScript directly inside Markdown fenced code blocks; run with `fsr run [task]`
 - **Auto-generate from package.json** — `fsr generate` imports all existing scripts with documentation stubs
 - **Parallel execution** — `fsr run-p start:web start:api` runs scripts concurrently with no extra tools

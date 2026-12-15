@@ -1,14 +1,26 @@
-//! Port of `lib/ui/AutoComplete.js` (used by `fsr list` and `fsr scripts`).
-//! Follows the JSX layout; items are kept to one row each (the Node version
-//! lets long sublabels wrap, which breaks its own row-based scrolling).
+//! The search list used by `fsr list`, `fsr scripts` and the file pickers
+//! (SPEC §1, §3): the dashboard's search mode, always on, over one group.
+//! Same frame, header, search row, result columns, shortcut bar, status line
+//! and command footer as `fsr start`'s search; typing filters from the first
+//! key and Esc cancels.
 
-use super::*;
+use super::chrome::Status;
+use super::clipboard::Copier;
+use super::dashboard::{Context, Dashboard, Entry, Group, Labels};
+use super::menu::MenuContext;
+use super::theme::{Role, Theme};
+use super::{Input, Picker};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
+/// One choice: shown as `label` and `sublabel`, returned as the item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcItem {
     pub label: String,
     pub sublabel: String,
     pub value: String,
+    /// Footer / copy command; `None` = the list's command prefix + value.
+    pub command: Option<String>,
 }
 
 impl AcItem {
@@ -19,199 +31,212 @@ impl AcItem {
             value: label.clone(),
             label,
             sublabel,
+            command: None,
         }
     }
-}
 
-pub struct AutoComplete {
-    pub items: Vec<AcItem>,
-    pub title: String,
-    pub query: String,
-    pub idx: usize,
-    pub scroll: usize,
-}
-
-pub fn filter(items: &[AcItem], q: &str) -> Vec<AcItem> {
-    if q.is_empty() {
-        return items.to_vec();
+    /// Set this item's own footer / copy command.
+    pub fn with_command(mut self, command: impl Into<String>) -> Self {
+        self.command = Some(command.into());
+        self
     }
-    // Substring hits first in original order, then nucleo fuzzy hits by score.
-    let (exact, fuzzy) = super::fuzzy::rank(
-        q,
-        items
-            .iter()
-            .map(|i| (i.label.as_str(), i.sublabel.as_str())),
-    );
-    exact
-        .into_iter()
-        .chain(fuzzy)
-        .map(|i| items[i].clone())
-        .collect()
+}
+
+/// Everything the search list needs besides its items.
+struct Spec {
+    title: String,
+    noun: String,
+    icon: String,
+    command_prefix: String,
+    footer: String,
+    columns: (String, String),
+    project: MenuContext,
+    theme: Theme,
+    copier: Option<Copier>,
+    clock: Option<fn() -> String>,
+    back: bool,
+}
+
+/// The search list picker. Items are given to [`AutoComplete::new`]; the
+/// `with_*` builders set the header, columns and footer command before the
+/// first key or draw.
+pub struct AutoComplete {
+    items: Vec<AcItem>,
+    spec: Spec,
+    dash: Option<Dashboard>,
 }
 
 impl AutoComplete {
+    /// A search list over `items` titled `title` (shown upper-case in the header).
     pub fn new(items: Vec<AcItem>, title: &str) -> Self {
+        let spec = Spec {
+            title: title.into(),
+            noun: "items".into(),
+            icon: "📋".into(),
+            command_prefix: String::new(),
+            footer: "COMMAND".into(),
+            columns: ("NAME".into(), "DESCRIPTION".into()),
+            project: MenuContext {
+                version: env!("CARGO_PKG_VERSION").into(),
+                ..MenuContext::default()
+            },
+            theme: Theme::detect(),
+            copier: None,
+            clock: None,
+            back: false,
+        };
         AutoComplete {
             items,
-            title: title.into(),
-            query: String::new(),
-            idx: 0,
-            scroll: 0,
+            spec,
+            dash: None,
         }
     }
-    pub fn filtered(&self) -> Vec<AcItem> {
-        filter(&self.items, &self.query)
+
+    /// Footer and copy command: `label` heads the footer (`COMMAND`, `FILE`);
+    /// the command of an item is `prefix` followed by its value.
+    pub fn with_command(mut self, label: &str, prefix: &str) -> Self {
+        self.spec.footer = label.into();
+        self.spec.command_prefix = prefix.into();
+        self
     }
-    pub fn max_rows(rows: u16) -> usize {
-        (rows as usize).saturating_sub(14).max(1)
+
+    /// The icon shown before every result name (📋 tasks, 📜 scripts, 📄 files).
+    pub fn with_icon(mut self, icon: &str) -> Self {
+        self.spec.icon = icon.into();
+        self
     }
-    fn after_query(&mut self) {
-        self.idx = 0;
-        self.scroll = 0;
+
+    /// Result column headers; an empty `summary` hides that header.
+    pub fn with_columns(mut self, name: &str, summary: &str) -> Self {
+        self.spec.columns = (name.into(), summary.into());
+        self
     }
-    fn follow(&mut self, rows: u16) {
-        let m = Self::max_rows(rows);
-        if self.idx < self.scroll {
-            self.scroll = self.idx;
-        } else if self.idx >= self.scroll + m {
-            self.scroll = self.idx + 1 - m;
-        }
+
+    /// What the items are called in the header status (`12 tasks`).
+    pub fn with_noun(mut self, noun: &str) -> Self {
+        self.spec.noun = noun.into();
+        self
     }
+
+    /// The project shown in the header.
+    pub fn with_project(mut self, project: MenuContext) -> Self {
+        self.spec.project = MenuContext {
+            fscripts: None,
+            ..project
+        };
+        self
+    }
+
+    /// Use an explicit theme (tests, previews).
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.spec.theme = theme;
+        self
+    }
+
+    /// Use `copier` for the `y` key (the real clipboard only in production).
+    pub fn with_copier(mut self, copier: Copier) -> Self {
+        self.spec.copier = Some(copier);
+        self
+    }
+
+    /// Use `clock` for status-line times.
+    pub fn with_clock(mut self, clock: fn() -> String) -> Self {
+        self.spec.clock = Some(clock);
+        self
+    }
+
+    /// Opened from the menu: Esc goes back (bar, help and status say so).
+    pub fn with_back(mut self, back: bool) -> Self {
+        self.spec.back = back;
+        self
+    }
+
+    /// The underlying dashboard (built on first use).
+    pub fn dashboard(&mut self) -> &Dashboard {
+        self.dash()
+    }
+
+    fn dash(&mut self) -> &mut Dashboard {
+        let (items, spec) = (&self.items, &mut self.spec);
+        self.dash.get_or_insert_with(|| build(items, spec))
+    }
+}
+
+fn build(items: &[AcItem], spec: &mut Spec) -> Dashboard {
+    let entries = items
+        .iter()
+        .map(|i| {
+            let first = i.sublabel.lines().next().unwrap_or("");
+            Entry::new(&i.value)
+                .summary(first)
+                .detail(&i.sublabel)
+                .command(match &i.command {
+                    Some(c) => c.clone(),
+                    None => format!("{}{}", spec.command_prefix, i.value),
+                })
+        })
+        .collect();
+    let group = Group::new(&spec.icon, &spec.noun, entries);
+    let ctx = Context {
+        title: spec.title.clone(),
+        version: spec.project.version.clone(),
+        status: Status {
+            ok: true,
+            text: format!("{} {}", items.len(), spec.noun),
+        },
+        project: spec.project.project.clone(),
+        path: spec.project.path.clone(),
+        third: vec![
+            ("Tip: ".into(), Role::Muted),
+            (
+                "type to filter, Tab completes, Enter chooses".into(),
+                Role::Muted,
+            ),
+        ],
+    };
+    let labels = Labels {
+        footer: spec.footer.clone(),
+        welcome: format!(
+            "Type to filter · Tab completes · Enter chooses · Esc {}",
+            if spec.back { "goes back" } else { "cancels" }
+        ),
+        name_col: spec.columns.0.clone(),
+        group_col: String::new(),
+        summary_col: spec.columns.1.clone(),
+        ..Labels::default()
+    };
+    let mut d = Dashboard::new(vec![group], ctx, labels)
+        .with_theme(spec.theme)
+        .search_only()
+        .with_back(spec.back);
+    if let Some(c) = spec.copier.take() {
+        d = d.with_copier(c);
+    }
+    if let Some(clock) = spec.clock {
+        d = d.with_clock(clock);
+    }
+    d
 }
 
 impl Picker for AutoComplete {
     type Out = AcItem;
 
     fn handle(&mut self, input: Input, area: Rect) -> Option<Option<AcItem>> {
-        let f = self.filtered();
-        match input {
-            Input::Click(row) => {
-                let list_y = area.y + 1 + 4;
-                let arrow = usize::from(self.scroll > 0);
-                let vi = (row as isize) - list_y as isize - arrow as isize;
-                if vi >= 0
-                    && (vi as usize) < Self::max_rows(area.height)
-                    && let Some(it) = f.get(self.scroll + vi as usize)
-                {
-                    return Some(Some(it.clone()));
-                }
-                None
-            }
-            Input::Up | Input::ScrollUp => {
-                self.idx = self.idx.saturating_sub(1);
-                self.follow(area.height);
-                None
-            }
-            Input::Down | Input::ScrollDown => {
-                self.idx = (self.idx + 1).min(f.len().saturating_sub(1));
-                self.follow(area.height);
-                None
-            }
-            Input::Enter => f.get(self.idx).cloned().map(Some),
-            Input::Esc | Input::CtrlC => Some(None),
-            Input::Backspace => {
-                self.query.pop();
-                self.after_query();
-                None
-            }
-            Input::Char(c) => {
-                self.query.push(c);
-                self.after_query();
-                None
-            }
-            _ => None,
-        }
+        let out = self.dash().handle(input, area)?;
+        Some(out.and_then(|name| self.items.iter().find(|i| i.value == name).cloned()))
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer) {
-        if area.width < 12 || area.height < 8 {
-            return;
-        }
-        let c = frame(area, buf, CYAN);
-        let right = "Esc: cancel ";
-        Row::blank()
-            .push(
-                0,
-                format!(" {} ", self.title),
-                Style::new().fg(CYAN_BRIGHT).add_modifier(Modifier::BOLD),
-            )
-            .push(c.width.saturating_sub(width(right) as u16), right, dim())
-            .draw(buf, c.x, c.y, c.width);
-        let div = (area.width as usize).saturating_sub(4).max(10);
-        divider(buf, c.x, c.y + 1, c.width, div);
-        gap_row(&[
-            (
-                "›",
-                Style::new().fg(GREEN_BRIGHT).add_modifier(Modifier::BOLD),
-            ),
-            (&self.query, Style::new().fg(WHITE)),
-            ("█", Style::new().fg(CYAN)),
-        ])
-        .draw(buf, c.x, c.y + 2, c.width);
+        self.dash().render(area, buf);
+    }
 
-        let f = self.filtered();
-        let m = Self::max_rows(area.height);
-        let list_top = c.y + 4;
-        let list_bottom = c.y + c.height - 2; // exclusive (divider row)
-        let mut y = list_top;
-        let center = |s: &str| (c.width.saturating_sub(width(s) as u16)) / 2;
-        if self.scroll > 0 {
-            buf.set_string(c.x + center("  ↑  "), y, "  ↑  ", dim());
-            y += 1;
-        }
-        for (vi, it) in f.iter().skip(self.scroll).take(m).enumerate() {
-            if y >= list_bottom {
-                break;
-            }
-            let sel = self.scroll + vi == self.idx;
-            let ls = if sel {
-                Style::new().fg(CYAN_BRIGHT).add_modifier(Modifier::BOLD)
-            } else {
-                Style::new().fg(WHITE)
-            };
-            let ind = if sel {
-                ("❯", Style::new().fg(CYAN_BRIGHT))
-            } else {
-                (" ", Style::new().fg(GRAY))
-            };
-            let mut r = Row::blank().push(0, ind.0, ind.1).push(2, &it.label, ls);
-            if !it.sublabel.is_empty() {
-                let x = 2 + width(&it.label) + 1;
-                let sub = it.sublabel.replace('\n', " ");
-                let room = (c.width as usize).saturating_sub(x);
-                let text = format!("~  {sub}");
-                let text = if width(&text) > room {
-                    format!("{}…", clip(&text, room.saturating_sub(1)))
-                } else {
-                    text
-                };
-                r = r.push(x as u16, text, dim().fg(GRAY));
-            }
-            r.draw(buf, c.x, y, c.width);
-            y += 1;
-        }
-        if f.is_empty() {
-            buf.set_string(
-                c.x + center(" no matches "),
-                y,
-                " no matches ",
-                dim().fg(Color::Red),
-            );
-        }
-        if f.len() > self.scroll + m {
-            buf.set_string(c.x + center("  ↓  "), list_bottom - 1, "  ↓  ", dim());
-        }
-        divider(buf, c.x, c.y + c.height - 2, c.width, div);
-        gap_row(&[
-            ("↑↓ navigate ", dim()),
-            (
-                "↵",
-                Style::new().fg(GREEN_BRIGHT).add_modifier(Modifier::BOLD),
-            ),
-            (" select  type to filter ", dim()),
-            ("mouse", Style::new().fg(YELLOW_BRIGHT)),
-            (" click to select", dim()),
-        ])
-        .draw(buf, c.x, c.y + c.height - 1, c.width);
+    fn screen_id(&self) -> u64 {
+        self.dash.as_ref().map_or(0, |d| d.screen_id())
+    }
+
+    fn cancel(&self) -> super::nav::Cancel {
+        self.dash
+            .as_ref()
+            .map_or_else(Default::default, |d| d.cancel())
     }
 }

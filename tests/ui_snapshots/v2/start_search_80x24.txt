@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12            ● fscripts.md · 19 tasks · 5 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner    │
+│ Last run: ★ build · Today at 10:49 PM                                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ / te█                                                                  13/16 │
+│      NAME                GROUP           SUMMARY                             │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ ▸ 🎉 env:test            🎉 Fun                                              │
+│   🔨 build               🔨 Build        Wipes dist/, recreates dist/lib/, … │
+│   🔨 build:ui            🔨 Build        Transpiles only the three JSX UI c… │
+│   🔨 watch               🔨 Build        Starts a nodemon watcher over lib/… │
+│   💻 fsr                 💻 Development  Launches the built CLI directly fr… │
+│   💻 start               💻 Development  Builds the project from source, th… │
+│ ↓ 7 more                                                                     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [Enter] Run  [Tab] Complete  [↑↓] Move  [PgUp/PgDn] Page  [Ctrl+U] Clear     │
+│ [Esc] Back                                                                   │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Search: type to filter · Tab completes · Esc leaves search       │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND                                                                    │
+│ $ fsr run env:test                                                           │
+╰──────────────────────────────────────────────────────────────────────────────╯

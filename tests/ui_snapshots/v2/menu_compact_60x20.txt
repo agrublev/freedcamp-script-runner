@@ -1,0 +1,20 @@
+╭──────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12                            │
+├──────────────────────────────────────────────────────────┤
+│ Category: ◂ 1/4 🚀 Run ▸                                 │
+│ ──────────────────────────────────────────────────────── │
+│ ▸ 🎬 start    Choose a category then a task to run … [s] │
+│   📋 list     Select any task with text autocomplet… [l] │
+│   📜 scripts  Choose a script from package.json      [n] │
+│                                                          │
+│                                                          │
+│                                                          │
+│ ──────────────────────────────────────────────────────── │
+│ Choose a category then a task to run interactively       │
+├──────────────────────────────────────────────────────────┤
+│ [Enter] Run  [/] Search  [?] Help  [q] Quit  [1-4] Group │
+│ [←→] Prev/Next  [y] Copy cmd  [PgUp/PgDn] Page           │
+├──────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND  [y] Copy                                      │
+│ $ fsr start                                              │
+╰──────────────────────────────────────────────────────────╯

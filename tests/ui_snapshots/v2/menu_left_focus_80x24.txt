@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12            ● fscripts.md · 13 tasks · 6 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner    │
+│ Tip: fsr run <task> runs a task directly                                     │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Category: ◂ 2/4 📦 Project ▸                                                 │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ ▸ 📈 upgrade   Upgrade all packages except those listed in 'ignore-upgr… [u] │
+│   🔖 bump      Bump the version in package.json and beautify it          [b] │
+│   🌱 generate  Generate a sample fscripts.md from package.json           [g] │
+│   📑 toc       Regenerate the Table of Contents in fscripts.md           [t] │
+│   📄 toc-file  Pick a markdown file and generate its Table of Contents   [T] │
+│                                                                              │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ Upgrade all packages except those listed in 'ignore-upgrade'                 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [Enter] Run  [/] Search  [?] Help  [q] Quit  [1-4] Group  [←→] Prev/Next     │
+│ [y] Copy cmd  [PgUp/PgDn] Page  [Home/End] First/Last                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Welcome! Press [/] to search, [?] for shortcuts.                 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND  [y] Copy                                                          │
+│ $ fsr upgrade                                                                │
+╰──────────────────────────────────────────────────────────────────────────────╯

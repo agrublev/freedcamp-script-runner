@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12                                ● fscripts.md · 13 tasks · 6 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner                        │
+│ Last run: ★ build · Today at 10:49 PM                                                            │
+├─────────────────────────────┬────────────────────────────────────────────────────────────────────┤
+│ GROUPS [1-7]                │ TASKS [→ / Enter]                                                  │
+│ ─────────────────────────── │ ────────────────────────────────────────────────────────────────── │
+│   1 ★ Recent                │ ▸ build      Compiles the release binary to target/release/fsr     │
+│   2 🎉 Fun                  │   watch      Starts cargo watch so every change is recompiled      │
+│ ▹ 3 🔨 Build                │   ünïcödé-日本語 wide 日本語 text and emoji 🚀 in a summary        │
+│   4 💻 Development          │   task-0     summary number 0                                      │
+│   5 📦 Release              │   task-1     summary number 1                                      │
+│   6 🧪 Testing              │   task-2     summary number 2                                      │
+│   7 🌐 Website              │   task-3     summary number 3                                      │
+│                             │   task-4     summary number 4                                      │
+│                             │   task-5     summary number 5                                      │
+│                             │   task-6     summary number 6                                      │
+│                             │   task-7     summary number 7                                      │
+│                             │   task-8     summary number 8                                      │
+│                             │   task-9     summary number 9                                      │
+│                             │ ↓ 10 more                                                          │
+├─────────────────────────────┴────────────────────────────────────────────────────────────────────┤
+│ [Enter] Run  [/] Search  [1-7] Group  [←→] Pane  [y] Copy cmd  [?] Help  [q] Quit                │
+│ [PgUp/PgDn] Page  [Home/End] First/Last                                                          │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Welcome! Press [/] to search, [?] for shortcuts.                                     │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND  [y] Copy                                                                              │
+│ $ fsr run build                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

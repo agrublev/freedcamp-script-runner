@@ -66,13 +66,20 @@ fn disabled() -> bool {
         .any(|v| std::env::var(v).is_ok_and(|s| !s.is_empty() && s != "0" && s != "false"))
 }
 
-/// Run the nudge for bare `fsr` on a terminal. Errors never block the menu.
-pub fn maybe_nudge(cwd: &Path, cache: &Cache) {
+/// Run the nudge for bare `fsr` on a terminal. Errors never block the menu,
+/// except quitting the nudge (`q` / Ctrl+C / a signal: the
+/// [`prompt::Quit`](crate::ui::prompt::Quit) error), which stops fsr.
+pub fn maybe_nudge(cwd: &Path, cache: &Cache) -> Result<()> {
     if disabled() {
-        return;
+        return Ok(());
     }
-    if let Err(e) = nudge(cwd, cache) {
-        eprintln!("\x1b[2m[fsr] skipped the package.json check: {e:#}\x1b[22m");
+    match nudge(cwd, cache) {
+        Err(e) if crate::ui::prompt::is_quit(&e) => Err(e),
+        Err(e) => {
+            eprintln!("\x1b[2m[fsr] skipped the package.json check: {e:#}\x1b[22m");
+            Ok(())
+        }
+        Ok(()) => Ok(()),
     }
 }
 
@@ -83,7 +90,7 @@ fn nudge(cwd: &Path, cache: &Cache) -> Result<()> {
         .map(|e| e["value"].clone())
         .unwrap_or(json!({}));
     let now = chrono::Local::now().timestamp();
-    let (prompt, names) = match offer(cwd, &state, now) {
+    let (question, names) = match offer(cwd, &state, now) {
         Offer::None => return Ok(()),
         Offer::Convert(n) => (
             format!(
@@ -100,11 +107,24 @@ fn nudge(cwd: &Path, cache: &Cache) -> Result<()> {
             names,
         ),
     };
-    let choice = dialoguer::Select::new()
-        .with_prompt(prompt)
-        .items(["Yes", "Not now", "Never for this repo"])
-        .default(0)
-        .interact_opt()?;
+    use crate::ui::prompt;
+    let app = prompt::App::new("fsr")
+        .icon("💡")
+        .tip("fsr runs the tasks documented in fscripts.md")
+        .command("fsr init")
+        .esc("Not now");
+    let title = if names.is_empty() {
+        "Turn package.json scripts into fscripts.md?"
+    } else {
+        "Add the new package.json scripts?"
+    };
+    // Esc keeps today's `None` (snooze / remember as seen) and the menu
+    // opens; q / Ctrl+C / a signal record the same, then fsr stops.
+    let (choice, quit) = match prompt::select(&app, title, nudge_choices(&question), 0) {
+        Ok(c) => (c, None),
+        Err(e) if prompt::is_quit(&e) => (None, Some(e)),
+        Err(e) => return Err(e),
+    };
     match choice {
         Some(0) if names.is_empty() => {
             init::cmd_init(cwd, &init::InitOpts::default(), true)?;
@@ -130,12 +150,46 @@ fn nudge(cwd: &Path, cache: &Cache) -> Result<()> {
             cache.set(&k, json!({"seen": seen}), false)?;
         }
     }
-    Ok(())
+    quit.map_or(Ok(()), Err)
+}
+
+/// `Yes` / `Not now` / `Never for this repo`; each detail starts with the
+/// full question.
+pub fn nudge_choices(question: &str) -> Vec<crate::ui::prompt::Choice> {
+    use crate::ui::prompt::Choice;
+    [
+        ("Yes", 'y', "Do it now", "fsr init"),
+        ("Not now", 'n', "Ask again later", "fsr"),
+        (
+            "Never for this repo",
+            'v',
+            "Stop asking in this repo",
+            "fsr",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, key, summary, cmd)| {
+        Choice::new(label)
+            .summary(summary)
+            .detail(question)
+            .hotkey(key)
+            .command(cmd)
+    })
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nudge_choices_keep_the_order_and_question() {
+        let c = nudge_choices("Add them?");
+        let labels: Vec<_> = c.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Yes", "Not now", "Never for this repo"]);
+        let keys: Vec<_> = c.iter().map(|c| c.hotkey).collect();
+        assert_eq!(keys, [Some('y'), Some('n'), Some('v')]);
+        assert!(c.iter().all(|c| c.detail == "Add them?"));
+    }
     fn repo(md: Option<&str>) -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(

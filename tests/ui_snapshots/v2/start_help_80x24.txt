@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12            ● fscripts.md · 19 tasks · 5 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner    │
+│ Last run: ★ build · Today at 10:49 PM                                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ◉ KEYBOARD SHORTCUTS                                                         │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ Dashboard                                                                    │
+│   Enter      Run the selected entry (left pane: open the list)               │
+│   /          Search every entry, with Tab completion                         │
+│   ?          Show this help                                                  │
+│   q          Quit (Esc and Ctrl+C too)                                       │
+│   1-6        Jump to that group                                              │
+│   ←→         Previous / next group (Tab too)                                 │
+│ ↓ 15 more                                                                    │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [↑↓/PgUp/PgDn] Scroll  [any key] Close                                       │
+│                                                                              │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Welcome! Press [/] to search, [?] for shortcuts.                 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND                                                                    │
+│ $ fsr run build                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

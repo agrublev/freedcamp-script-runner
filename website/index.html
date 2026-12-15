@@ -82,7 +82,7 @@
                     "url": "https://freedcamp.com"
                 },
                 "featureList": [
-                    "Interactive script picker with arrow-key navigation (fsr)",
+                    "Interactive colour dashboard with keyboard shortcuts and search (fsr)",
                     "Browse scripts by category (fsr start)",
                     "Interactive picker for package.json scripts (fsr scripts)",
                     "Fuzzy search across all tasks (fsr list)",
@@ -143,7 +143,7 @@
                         "@type": "HowToStep",
                         "position": 3,
                         "name": "Run scripts with the interactive picker",
-                        "text": "Run 'fsr' to open the interactive picker. Use arrow keys or type to filter, press Enter to run the selected script.",
+                        "text": "Run 'fsr' to open the interactive picker. Use arrow keys, a command's letter or / to search, press Enter to run the selected script.",
                         "itemListElement": { "@type": "HowToDirection", "text": "fsr" }
                     }
                 ]
@@ -363,7 +363,7 @@
                             </div>
                             <div class="terminal__hint">
                                 ? Choose a script to run:
-                                <span class="terminal__hint-key">(Use arrow keys)</span>
+                                <span class="terminal__hint-key">(arrows, letters, or / to search)</span>
                             </div>
                             <div class="terminal__picker-list">
                                 <sc-for list="{{ scripts }}" as="item" hint-placeholder-count="5">
@@ -774,8 +774,8 @@
                         </p>
                         <p class="feature-card__body">
                             An interactive list of every script &mdash; with its human-readable
-                            description &mdash; appears right in your terminal. Arrow keys to
-                            navigate, or type to filter. Enter to run. No man pages. No README hunting. No more
+                            description &mdash; appears right in your terminal. Arrow keys or
+                            letter shortcuts to navigate, / to search with Tab completion, y to copy the command. Enter to run. No man pages. No README hunting. No more
                             &ldquo;which script starts the dev server?&rdquo; on Slack.
                         </p>
                         <pre

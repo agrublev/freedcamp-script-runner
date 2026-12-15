@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12            ● fscripts.md · 19 tasks · 5 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner    │
+│ Last run: ★ build · Today at 10:49 PM                                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ Group: ◂ 1/6 ★  Recent ▸                                                     │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ ▸ build  Wipes dist/, recreates dist/lib/, copies the ful… Today at 10:49 PM │
+│   test   Runs the full test suite once with Vitest in non-… Today at 9:12 AM │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│ ──────────────────────────────────────────────────────────────────────────── │
+│ Wipes `dist/`, recreates `dist/lib/`, copies the full `lib/` source tree an… │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ [Enter] Run  [/] Search  [?] Help  [q] Quit  [1-6] Group  [←→] Prev/Next     │
+│ [y] Copy cmd  [PgUp/PgDn] Page  [Home/End] First/Last                        │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Welcome! Press [/] to search, [?] for shortcuts.                 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND  [y] Copy                                                          │
+│ $ fsr run build                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ◉ FSR SCRIPT RUNNER · v7.7.12                                ● fscripts.md · 19 tasks · 5 groups │
+│ Project: ◉ freedcamp-script-runner  ~/DEVELOPMENT/freedcamp-script-runner                        │
+│ Last run: ★ build · Today at 10:49 PM                                                            │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ / te█                                                                                      13/16 │
+│      NAME                GROUP           SUMMARY                                                 │
+│ ──────────────────────────────────────────────────────────────────────────────────────────────── │
+│ ▸ 🎉 env:test            🎉 Fun                                                                  │
+│   🔨 build               🔨 Build        Wipes dist/, recreates dist/lib/, copies the full lib/… │
+│   🔨 build:ui            🔨 Build        Transpiles only the three JSX UI components (TaskPicke… │
+│   🔨 watch               🔨 Build        Starts a nodemon watcher over lib/ and index.js. On an… │
+│   💻 fsr                 💻 Development  Launches the built CLI directly from dist/index.js. Us… │
+│   💻 start               💻 Development  Builds the project from source, then immediately launc… │
+│   💻 start:run           💻 Development  Launches the CLI from dist/index.js without rebuilding… │
+│   📦 release:commit      📦 Release      Commit latest changes                                   │
+│   📦 release:publish     📦 Release      Runs lib/release/publish.js, which handles the full np… │
+│   🧪 test                🧪 Testing      Runs the full test suite once with Vitest in non-watch… │
+│   🧪 test:watch          🧪 Testing      Starts Vitest in interactive watch mode. Re-runs only … │
+│   🧪 test:coverage       🧪 Testing      Runs the full test suite once and generates a V8 cover… │
+│   🧪 test:coverage:open  🧪 Testing      Generates the V8 coverage report and opens the HTML da… │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ [Enter] Run  [Tab] Complete  [↑↓] Move  [PgUp/PgDn] Page  [Ctrl+U] Clear  [Esc] Back             │
+│                                                                                                  │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ • 12:18:19  Search: type to filter · Tab completes · Esc leaves search                           │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ⌘ COMMAND                                                                                        │
+│ $ fsr run env:test                                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

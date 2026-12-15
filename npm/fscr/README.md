@@ -88,7 +88,7 @@ Prefer building from source? `cargo install --git https://github.com/agrublev/fr
 ```bash
 # 1️⃣ install fsr (see 📦 install above)
 fsr generate         # ✨ imports your package.json scripts → fscripts.md
-fsr                  # 🎯 interactive picker — choose and run
+fsr                  # 🎯 colour dashboard — press a letter or / to search, then run
 ```
 
 That's it. Your `package.json` scripts are now **documented, readable, and runnable** from a single Markdown file. No more mystery. No more Slack messages. No more broken staging environments. 🙌
@@ -149,9 +149,9 @@ Real Node.js. Executed directly. Documented inline. No extra files. 💥
 
 | command              | what it does                                                        |
 | -------------------- | ------------------------------------------------------------------- |
-| ⚡ `fsr`             | interactive picker — shows all scripts + plugins, just pick and run |
-| 🗂️ `fsr start`       | browse scripts by category                                          |
-| 🔍 `fsr list`        | fuzzy search across all tasks                                       |
+| ⚡ `fsr`             | colour dashboard of every command + plugin: press its letter, or `/` to search |
+| 🗂️ `fsr start`       | two-pane dashboard of your tasks by group (`1`-`9` pick a group)     |
+| 🔍 `fsr list`        | fuzzy search across all tasks (type to filter, Tab completes)       |
 | ▶️ `fsr run [task]`  | run a specific named task directly                                  |
 | 🔗 `fsr run-s t1 t2` | run tasks sequentially, one after another                           |
 | ⚡ `fsr run-p t1 t2` | run tasks in parallel, at the same time                             |
@@ -177,6 +177,25 @@ Real Node.js. Executed directly. Documented inline. No extra files. 💥
 | 🔌 `fsr plugins`     | list all installed plugins (built-in and npm `fscr-plugin-*`)       |
 | 👋 `fsr greet`       | install a shell greeting that reminds you to run `fsr` when `fscripts.md` is present |
 | 🤖 `fsr agents`      | make Claude Code, Codex, Grok & co. read `fscripts.md` and its `# Agent Guide` ([details](#-ai-agents-claude-code-codex-grok)) |
+
+### ⌨️ Interactive picker keys
+
+`fsr` and `fsr start` open a two-pane colour dashboard: groups on the left, entries on the right, then the description, a shortcut bar and the exact command.
+
+| key | does |
+| --- | --- |
+| `Enter` | run the selected entry (left pane: open its list) |
+| `←` `→` / `Tab` | switch pane |
+| `1`-`9` | jump to a group |
+| a letter | run the command with that `[letter]` (`fsr` menu) |
+| `/` | search every entry; in search `Tab` completes, `Esc` leaves |
+| `y` | copy the command shown at the bottom |
+| `?` | every shortcut |
+| `Esc` | back to the `fsr` menu on a screen opened from it; quit elsewhere |
+| `q` / `Ctrl+C` | quit |
+
+`fsr list`, `fsr scripts` and the file pickers open straight in search. Colours follow your terminal: `NO_COLOR` turns them off, and `FSR_COLOR=none|16|256|truecolor` overrides both.
+
 
 > ℹ️ `fsr -v` / `fsr --version` prints the installed `fscr` version.
 
@@ -695,4 +714,4 @@ cargo clippy -- -D warnings  # lint
 ./target/release/fsr --help
 ```
 
-Optional: `cargo install --path .` puts `fsr` on your PATH. Set `FSR_SECRET` to skip the encryption password prompt. Plugins use the embedded JavaScript host and still require Node 22+.
+Optional: `cargo install --path .` puts `fsr` on your PATH. Set `FSR_SECRET` to skip the secret key screen. Plugins use the embedded JavaScript host and still require Node 22+.
