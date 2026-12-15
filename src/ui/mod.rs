@@ -1,18 +1,24 @@
-//! ratatui ports of the ink UI in `lib/ui/` (TaskPicker, AutoComplete,
-//! PluginPicker). Each picker is a pure state machine (`handle(Input)`) plus a
+//! The ratatui pickers: the two-pane [`dashboard`] (bare `fsr` menu, `fsr
+//! start`) and the search list ([`autocomplete`]), drawn with [`chrome`] and
+//! coloured by [`theme`]. Each picker is a pure state machine (`handle(Input)`) plus a
 //! `render(area, buf)` so it can be snapshot-tested with `TestBackend`.
 
 pub mod autocomplete;
+pub mod chrome;
+pub mod clipboard;
+pub mod dashboard;
 pub mod fuzzy;
 pub mod menu;
+pub mod nav;
+pub mod prompt;
 pub mod task_picker;
+pub mod theme;
 
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
     self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Picker input, decoupled from crossterm so state logic is testable.
@@ -22,13 +28,23 @@ pub enum Input {
     Up,
     Down,
     Left,
+    Right,
+    PageUp,
+    PageDown,
+    Home,
+    End,
     Enter,
     Tab,
     Backspace,
     Esc,
     CtrlC,
-    /// Primary-button press at 0-based terminal row.
-    Click(u16),
+    /// Ctrl+U: clear the query.
+    CtrlU,
+    /// Primary-button press at a 0-based terminal cell.
+    Click {
+        col: u16,
+        row: u16,
+    },
     ScrollUp,
     ScrollDown,
     Resize,
@@ -47,10 +63,16 @@ pub fn from_event(ev: Event) -> Input {
             let alt = modifiers.contains(KeyModifiers::ALT);
             match code {
                 KeyCode::Char('c') if ctrl => Input::CtrlC,
+                KeyCode::Char('u') if ctrl => Input::CtrlU,
                 KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => Input::Char(c),
                 KeyCode::Up => Input::Up,
                 KeyCode::Down => Input::Down,
                 KeyCode::Left => Input::Left,
+                KeyCode::Right => Input::Right,
+                KeyCode::PageUp => Input::PageUp,
+                KeyCode::PageDown => Input::PageDown,
+                KeyCode::Home => Input::Home,
+                KeyCode::End => Input::End,
                 KeyCode::Enter => Input::Enter,
                 KeyCode::Tab => Input::Tab,
                 KeyCode::Backspace | KeyCode::Delete => Input::Backspace,
@@ -59,7 +81,10 @@ pub fn from_event(ev: Event) -> Input {
             }
         }
         Event::Mouse(m) => match m.kind {
-            MouseEventKind::Down(MouseButton::Left) => Input::Click(m.row),
+            MouseEventKind::Down(MouseButton::Left) => Input::Click {
+                col: m.column,
+                row: m.row,
+            },
             MouseEventKind::ScrollUp => Input::ScrollUp,
             MouseEventKind::ScrollDown => Input::ScrollDown,
             _ => Input::Other,
@@ -80,6 +105,10 @@ pub trait Picker {
     /// loop then fully repaints instead of diffing against the old screen.
     fn screen_id(&self) -> u64 {
         0
+    }
+    /// How the picker was cancelled when `handle` returned `Some(None)`.
+    fn cancel(&self) -> nav::Cancel {
+        nav::Cancel::Quit
     }
 }
 
@@ -102,12 +131,23 @@ impl Drop for Guard {
 /// height (no alternate screen), raw mode + mouse reporting. On exit the last
 /// frame stays visible and the cursor moves below it, as with ink.
 pub fn run<P: Picker>(mut p: P) -> anyhow::Result<Option<P::Out>> {
+    run_mut(&mut p)
+}
+
+/// [`run`] on a borrowed picker, so the caller can ask it afterwards how it
+/// ended (prompt screens tell Esc from `q` / Ctrl+C this way).
+pub fn run_mut<P: Picker>(p: &mut P) -> anyhow::Result<Option<P::Out>> {
     use ratatui::{TerminalOptions, Viewport};
     let (cols, rows) = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
     // Scroll existing output up like ink does, then draw a fixed full-height
     // viewport (avoids the cursor-position query Viewport::Inline needs).
-    print!("{}", "\n".repeat(rows as usize));
-    let _ = std::io::Write::flush(&mut std::io::stdout());
+    if !NO_PADDING.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        print!("{}", "\n".repeat(rows as usize));
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
+    // crossterm drops colours when NO_COLOR is set, even when FSR_COLOR asked
+    // for some (SPEC §4): make its output follow the theme's decision.
+    ratatui::crossterm::style::force_color_output(theme::Theme::detect().has_color());
     // installs a panic hook that restores the terminal
     let mut term = ratatui::init_with_options(TerminalOptions {
         viewport: Viewport::Fixed(Rect::new(0, 0, cols, rows)),
@@ -121,7 +161,15 @@ pub fn run<P: Picker>(mut p: P) -> anyhow::Result<Option<P::Out>> {
     // anything already on screen (a previous picker, shell output) showed
     // through wherever the new frame has spaces. Force a full erase + redraw.
     reset_viewport(&mut term)?;
-    let res = event_loop(&mut p, &mut term);
+    let res = event_loop(p, &mut term);
+    if let Ok(None) = res {
+        // A signal always quits; otherwise the picker says how it was left.
+        nav::cancelled(if interrupted() != 0 {
+            nav::Cancel::Quit
+        } else {
+            p.cancel()
+        });
+    }
     // Erase the picker so the next screen / task output starts clean.
     let _ = reset_viewport(&mut term);
     let _ = term.set_cursor_position((0, 0));
@@ -141,6 +189,48 @@ pub fn reset_viewport<B: ratatui::backend::Backend>(
     term.resize(area)
 }
 
+/// The flag that fsr's signal handlers set (see `runner::install_signal_flag`).
+static SIGNALS: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicUsize>> =
+    std::sync::OnceLock::new();
+/// The signal that ended a picker (0 = none).
+static INTERRUPTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Set when the next picker redraws over the previous one (back navigation).
+static NO_PADDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let pickers end when fsr receives SIGINT / SIGTERM / SIGHUP. Those
+/// handlers only set `flag`; without this a picker would ignore the signal
+/// and keep running after its terminal is gone.
+pub fn watch_signals(flag: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let _ = SIGNALS.set(flag);
+}
+
+/// The signal number that ended a picker, or 0.
+pub fn interrupted() -> usize {
+    INTERRUPTED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The next picker replaces the one just closed (Esc back to the menu): it
+/// must not push another screen of blank lines into the scrollback.
+pub fn skip_next_padding() {
+    NO_PADDING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// The next terminal event, or `None` when a watched signal arrived. Polls so
+/// a signal is noticed within a fraction of a second.
+fn next_event() -> anyhow::Result<Option<Event>> {
+    use std::sync::atomic::Ordering::SeqCst;
+    loop {
+        let sig = SIGNALS.get().map_or(0, |f| f.load(SeqCst));
+        if sig != 0 {
+            INTERRUPTED.store(sig, SeqCst);
+            return Ok(None);
+        }
+        if event::poll(std::time::Duration::from_millis(200))? {
+            return Ok(Some(event::read()?));
+        }
+    }
+}
+
 fn event_loop<P: Picker>(
     p: &mut P,
     term: &mut ratatui::DefaultTerminal,
@@ -155,7 +245,10 @@ fn event_loop<P: Picker>(
             let a = f.area();
             p.render(a, f.buffer_mut());
         })?;
-        let input = from_event(event::read()?);
+        let Some(ev) = next_event()? else {
+            return Ok(None);
+        };
+        let input = from_event(ev);
         if input == Input::Resize {
             let (w, h) = ratatui::crossterm::terminal::size()?;
             term.resize(Rect::new(0, 0, w, h))?;
@@ -175,24 +268,9 @@ pub fn log(msg: &str) {
     );
 }
 
-// ---------- shared styling (ink/chalk color names → ratatui) ----------
+// ---------- text helpers ----------
 
-pub const fn rgb(hex: u32) -> Color {
-    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
-pub fn dim() -> Style {
-    Style::new().add_modifier(Modifier::DIM)
-}
-/// chalk `cyan` (ANSI 36)
-pub const CYAN: Color = Color::Cyan;
-/// chalk `white` (ANSI 37) is ratatui `Gray`
-pub const WHITE: Color = Color::Gray;
-/// chalk `gray` (ANSI 90) is ratatui `DarkGray`
-pub const GRAY: Color = Color::DarkGray;
-pub const GREEN_BRIGHT: Color = Color::LightGreen;
-pub const CYAN_BRIGHT: Color = Color::LightCyan;
-pub const YELLOW_BRIGHT: Color = Color::LightYellow;
-
+/// Display width in terminal columns.
 pub fn width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
 }
@@ -249,134 +327,6 @@ pub fn wrap(s: &str, max: usize) -> Vec<String> {
     lines
 }
 
-/// JS `String.prototype.slice(0, end)` on chars (negative end counts from the end).
-pub fn js_slice_to(s: &str, end: isize) -> String {
-    let n = s.chars().count() as isize;
-    let e = if end < 0 {
-        (n + end).max(0)
-    } else {
-        end.min(n)
-    };
-    s.chars().take(e as usize).collect()
-}
-
-/// One styled row of content: (x offset, text, style) segments.
-#[derive(Debug, Clone, Default)]
-pub struct Row {
-    pub segs: Vec<(u16, String, Style)>,
-    pub bg: Option<Color>,
-}
-
-impl Row {
-    pub fn blank() -> Self {
-        Self::default()
-    }
-    pub fn push(mut self, x: u16, s: impl Into<String>, st: Style) -> Self {
-        self.segs.push((x, s.into(), st));
-        self
-    }
-    pub fn draw(&self, buf: &mut Buffer, x: u16, y: u16, w: u16) {
-        if let Some(bg) = self.bg {
-            buf.set_style(Rect::new(x, y, w, 1), Style::new().bg(bg));
-        }
-        for (dx, s, st) in &self.segs {
-            if *dx >= w {
-                continue;
-            }
-            let avail = (w - dx) as usize;
-            let mut st = *st;
-            if let Some(bg) = self.bg {
-                st = st.bg(bg);
-            }
-            buf.set_stringn(x + dx, y, s, avail, st);
-        }
-    }
-}
-
-/// Text segments laid out with ink's `gap={1}`.
-pub fn gap_row(parts: &[(&str, Style)]) -> Row {
-    let mut r = Row::blank();
-    let mut x = 0u16;
-    for (i, (s, st)) in parts.iter().enumerate() {
-        if i > 0 {
-            x += 1;
-        }
-        r.segs.push((x, s.to_string(), *st));
-        x += width(s) as u16;
-    }
-    r
-}
-
-/// Draw the outer rounded border (ink `borderStyle="round"`). Returns content
-/// rect after `paddingX={1}`.
-pub fn frame(area: Rect, buf: &mut Buffer, color: Color) -> Rect {
-    use ratatui::widgets::{Block, BorderType, Widget};
-    Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(color))
-        .render(area, buf);
-    Rect::new(
-        area.x + 2,
-        area.y + 1,
-        area.width.saturating_sub(4),
-        area.height.saturating_sub(2),
-    )
-}
-
-/// Header box: `paddingY={1}` with background; ink shrinks it to 2 rows when
-/// the picker overflows the terminal (which the Node layout always does).
-/// `left` is prefixed with "\u{a0} \u{e0b1} " (the Nerd-Font glyph used in the
-/// JSX); ink measures that glyph as 2 columns while terminals draw 1, so the
-/// right-hand text lands one column left of the edge — reproduced here.
-#[allow(clippy::too_many_arguments)]
-pub fn header(
-    buf: &mut Buffer,
-    x: u16,
-    y: u16,
-    w: u16,
-    rows: u16,
-    left: &str,
-    right: &str,
-    right_style: Style,
-    bg: Color,
-) {
-    for r in 0..rows {
-        Row {
-            bg: Some(bg),
-            ..Row::blank()
-        }
-        .draw(buf, x, y + r, w);
-    }
-    let left = format!("\u{a0} \u{e0b1} {left}");
-    let rw = width(right) as u16;
-    Row {
-        bg: Some(bg),
-        ..Row::blank()
-    }
-    .push(
-        0,
-        &left,
-        Style::new().fg(rgb(0xFFFFFF)).add_modifier(Modifier::BOLD),
-    )
-    .push(w.saturating_sub(rw), right, right_style)
-    .draw(buf, x, y + 1, w);
-}
-
-pub fn divider(buf: &mut Buffer, x: u16, y: u16, w: u16, len: usize) {
-    buf.set_stringn(x, y, "─".repeat(len), w as usize, dim().fg(CYAN));
-}
-
-/// Keep `[top, top+h)` visible in a viewport of `view` rows (ink-scroll-list).
-pub fn scroll_into_view(scroll: usize, top: usize, h: usize, view: usize) -> usize {
-    if top < scroll {
-        top
-    } else if top + h > scroll + view {
-        (top + h).saturating_sub(view).min(top)
-    } else {
-        scroll
-    }
-}
-
 /// moment().calendar() for a past/future timestamp in ms.
 pub fn calendar(ms: f64, now: chrono::DateTime<chrono::Local>) -> String {
     use chrono::{Datelike, TimeZone};
@@ -399,13 +349,9 @@ pub fn calendar(ms: f64, now: chrono::DateTime<chrono::Local>) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn wrap_and_slice() {
+    fn wrap_breaks_words() {
         assert_eq!(wrap("aa bb cc", 5), ["aa bb", "cc"]);
         assert_eq!(wrap("abcdefgh", 3), ["abc", "def", "gh"]);
-        assert_eq!(js_slice_to("hello", -2), "hel");
-        assert_eq!(js_slice_to("hello", 10), "hello");
-        assert_eq!(scroll_into_view(0, 10, 2, 5), 7);
-        assert_eq!(scroll_into_view(8, 3, 1, 5), 3);
     }
     #[test]
     fn moment_calendar() {

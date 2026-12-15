@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
+use fsr::ui::nav;
 use fsr::{cache::Cache, encryption, env::get_env_arg, parse, picker, release, runner, toc};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -262,7 +263,46 @@ fn tty() -> bool {
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
+/// Runs passes until one does not end with a back navigation to the menu
+/// (Esc on a screen opened from bare `fsr`, see [`nav`]). Each pass starts
+/// from scratch: the menu is shown again with fresh state.
 fn real_main() -> Result<i32> {
+    loop {
+        nav::begin_pass();
+        let res = run_pass();
+        // A picker ended by a signal: exit like a process killed by it.
+        let sig = fsr::ui::interrupted();
+        let code = match res {
+            Ok(code) => code,
+            // q / Ctrl+C on a question: stop like the old prompts did (exit 1)
+            Err(e) if fsr::ui::prompt::is_quit(&e) => {
+                if sig == 0 {
+                    eprintln!("Cancelled.");
+                }
+                1
+            }
+            Err(e) => return Err(e),
+        };
+        if sig != 0 {
+            return Ok(128 + sig as i32);
+        }
+        if !nav::going_back() {
+            return Ok(code);
+        }
+        // The menu redraws over the screen just closed.
+        fsr::ui::skip_next_padding();
+    }
+}
+
+/// The signal flag, registered once per process (at the same point of the
+/// first pass as before back navigation existed).
+fn signal_flag() -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    static FLAG: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicUsize>> =
+        std::sync::OnceLock::new();
+    FLAG.get_or_init(runner::install_signal_flag).clone()
+}
+
+fn run_pass() -> Result<i32> {
     let argv: Vec<String> = std::env::args().collect();
     // Like index.js: --env/-e/--prod/--dev may appear anywhere.
     let (profile, rest) = get_env_arg(&argv[1..]);
@@ -286,7 +326,9 @@ fn real_main() -> Result<i32> {
             json: false,
         },
         None => match {
-            fsr::adopt::nudge::maybe_nudge(&cwd, &cache);
+            if nav::first_pass() {
+                fsr::adopt::nudge::maybe_nudge(&cwd, &cache)?;
+            }
             let h = fsr::plugins::Host::start(&cwd);
             let listing = match &h {
                 Ok(Some(h)) => h.listing.clone(),
@@ -305,17 +347,23 @@ fn real_main() -> Result<i32> {
                     }
                 }))
                 .collect();
-            picker::pick_command(extra)?
+            let ctx = picker::menu_context(&cwd, profile.as_deref());
+            let choice = picker::pick_command(extra, &ctx)?;
+            if let Some(c) = &choice {
+                nav::chose(c);
+            }
+            choice
         }
         .as_deref()
         {
             None => {
-                fsr::ui::log("See you soon!");
+                // No back from the top-level menu; silent only on a signal.
+                nav::unless_back(|| fsr::ui::log("See you soon!"));
                 return Ok(0);
             }
             Some("start") => Cmd::Start,
             Some("scripts") => Cmd::Scripts { plain: false },
-            Some("list" | "run") => Cmd::List {
+            Some("list") => Cmd::List {
                 plain: false,
                 json: false,
             },
@@ -431,17 +479,20 @@ fn real_main() -> Result<i32> {
     let load = || -> Result<parse::Parsed> {
         parse::parse_script_file(&cwd, profile.as_deref())?.context("No fscripts.md file found")
     };
-    let sig = runner::install_signal_flag();
+    let sig = &signal_flag();
+    // Pickers shown from here on (and the menu after a back navigation) end
+    // on a signal instead of ignoring it.
+    fsr::ui::watch_signals(sig.clone());
     let pick_and_run = |by_category: bool| -> Result<i32> {
         let p = load()?;
         let recent = picker::recent(&cache, &cwd.join("fscripts.md")).unwrap_or_default();
         let opts_recent = picker::recent_options(&cache, &recent);
         let Some(name) = picker::pick_task(&p, &opts_recent, by_category)? else {
-            fsr::ui::log("See you soon!");
+            nav::unless_back(|| fsr::ui::log("See you soon!"));
             return Ok(0);
         };
         let _ = picker::remember(&cache, &name);
-        runner::run_one(&p.all_tasks, &name, &opts, &sig)
+        runner::run_one(&p.all_tasks, &name, &opts, sig)
     };
     match cmd {
         Cmd::Start if !tty() => {
@@ -506,12 +557,12 @@ fn real_main() -> Result<i32> {
                 lang: Some("bash".into()),
                 ..Default::default()
             };
-            runner::run_one(&[t], &name, &opts, &sig)
+            runner::run_one(&[t], &name, &opts, sig)
         }
         Cmd::Run { task, args } => {
             let tasks = load()?.all_tasks;
             let t = runner::with_args(runner::find(&tasks, &task)?, &args)?;
-            runner::run_one(&[t], &task, &opts, &sig)
+            runner::run_one(&[t], &task, &opts, sig)
         }
         Cmd::Init {
             yes,
@@ -532,8 +583,8 @@ fn real_main() -> Result<i32> {
         ),
         Cmd::Sync { check, yes } => fsr::adopt::cmd_sync(&cwd, check, yes, tty()),
         Cmd::Mcp => fsr::mcp::cmd_mcp(&cwd),
-        Cmd::RunS { tasks } => runner::run_sequence(&load()?.all_tasks, &tasks, &opts, &sig),
-        Cmd::RunP { tasks } => runner::run_parallel(&load()?.all_tasks, &tasks, &opts, &sig),
+        Cmd::RunS { tasks } => runner::run_sequence(&load()?.all_tasks, &tasks, &opts, sig),
+        Cmd::RunP { tasks } => runner::run_parallel(&load()?.all_tasks, &tasks, &opts, sig),
         Cmd::Branch => release::cmd_branch(&cwd).map(|_| 0),
         Cmd::Commit { yes } => release::cmd_commit(&cwd, yes).map(|_| 0),
         Cmd::Upgrade => release::cmd_upgrade(&cwd).map(|_| 0),
@@ -541,14 +592,14 @@ fn real_main() -> Result<i32> {
         Cmd::Bump { kind, skip_git } => release::cmd_bump(&cwd, kind, skip_git).map(|_| 0),
         Cmd::Encrypt { file, yes } => {
             let Some(file) = resolve_file(&cwd, file, "encrypt")? else {
-                println!("Cancelled — no file selected.");
+                nav::unless_back(|| println!("Cancelled — no file selected."));
                 return Ok(0);
             };
             encryption::cmd_encrypt(&file, yes).map(|_| 0)
         }
         Cmd::Decrypt { file, out, yes } => {
             let Some(file) = resolve_file(&cwd, file, "decrypt")? else {
-                println!("Cancelled — no file selected.");
+                nav::unless_back(|| println!("Cancelled — no file selected."));
                 return Ok(0);
             };
             encryption::cmd_decrypt(&file, out.as_deref(), yes).map(|_| 0)
@@ -564,7 +615,7 @@ fn real_main() -> Result<i32> {
         Cmd::TocFile => match picker::pick_markdown(&cwd)? {
             Some(f) => toc::cmd_toc(&f).map(|ok| i32::from(!ok)),
             None => {
-                println!("Cancelled — no markdown file selected.");
+                nav::unless_back(|| println!("Cancelled — no markdown file selected."));
                 Ok(0)
             }
         },
@@ -630,7 +681,7 @@ fn real_main() -> Result<i32> {
                     &fsr::plugins::argv_json(c, &args[1..]),
                 );
             }
-            runner::run_one(&load()?.all_tasks, name, &opts, &sig)
+            runner::run_one(&load()?.all_tasks, name, &opts, sig)
         }
         Cmd::Completion {
             action,
