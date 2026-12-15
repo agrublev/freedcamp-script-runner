@@ -7,6 +7,10 @@
             "encrypt.json"
         ]
     },
+    "scripts": {
+        "start": "./target/release/fsr",
+        "hi": "echo 'HELLO!'"
+    },
     "repository": "https://github.com/agrublev/freedcamp-script-runner.git",
     "private": false,
     "license": "MIT",
