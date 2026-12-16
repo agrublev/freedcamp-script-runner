@@ -297,6 +297,8 @@ npm i fscr-plugin-notify
 
 `fsr` picks it up automatically on next run. Same plugin contract.
 
+Example: [`fscr-plugin-ai-commit`](https://www.npmjs.com/package/fscr-plugin-ai-commit) adds `fsr ai-commit`, a terminal UI where you check changed files, let AI split them into commits, then review and commit each one (Node 24+).
+
 ### plugin storage
 
 Plugins get persistent key-value storage scoped to their name, written to `.fscr/<plugin-name>/storage.json`:
