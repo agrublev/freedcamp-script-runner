@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The Readme now points to `fscr-plugin-ai-commit`, an npm plugin that adds `fsr ai-commit`: check changed files, let AI split them into commits, then review and commit each one.
+
 ## [7.7.13] - 2026-12-16
 
 - `install.sh` is sturdier: it stops when the release checksum is missing instead of installing unverified, retries failed downloads (HTTP 408, 429, 5xx or network errors) after 1, 2 and 4 s, checks that the new `fsr` runs before it replaces the old one and swaps it in atomically, shows a download progress bar on a terminal, uses colour only on a terminal (and never with `NO_COLOR`), and warns when another `fsr` (npm, Homebrew) comes first on your PATH.
