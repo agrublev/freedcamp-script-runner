@@ -11,6 +11,7 @@
     + [built-in plugins](#built-in-plugins)
     + [project-local plugins](#project-local-plugins)
     + [npm plugins](#npm-plugins)
+    + [ai commit plugin](#ai-commit-plugin)
     + [plugin storage](#plugin-storage)
     + [lifecycle hooks](#lifecycle-hooks)
     + [list installed plugins](#list-installed-plugins)
@@ -297,7 +298,48 @@ npm i fscr-plugin-notify
 
 `fsr` picks it up automatically on next run. Same plugin contract.
 
-Example: [`fscr-plugin-ai-commit`](https://www.npmjs.com/package/fscr-plugin-ai-commit) adds `fsr ai-commit`, a terminal UI where you check changed files, let AI split them into commits, then review and commit each one (Node 24+).
+### ai commit plugin
+
+[`fscr-plugin-ai-commit`](https://www.npmjs.com/package/fscr-plugin-ai-commit) adds `fsr ai-commit`: a terminal UI where you check changed files, let AI split them into commits, then review and commit each one.
+
+**Needs:** Node 24+ and an [OpenRouter](https://openrouter.ai/keys) API key.
+
+1. Install it in your project (fsr finds plugins in the project's `node_modules`):
+
+   ```bash
+   npm i -D fscr-plugin-ai-commit
+   ```
+
+2. Check that fsr sees it:
+
+   ```bash
+   fsr plugins   # lists: [npm] ai-commit
+   ```
+
+3. Open it:
+
+   ```bash
+   fsr ai-commit              # this repo
+   fsr ai-commit -C ../other  # another repo
+   ```
+
+   Or run bare `fsr` and pick **ai-commit** under 🧩 Plugins.
+
+4. Press `i`. The first time, it asks for your OpenRouter key and saves it to `~/.gitpanel-cc/openrouter-api-key`. Or set `OPENROUTER_API_KEY` instead.
+
+| Key | Does |
+| --- | --- |
+| `Space` / `a` | check a file or folder / check all |
+| `Enter` | open the diff |
+| `i` | ask AI to split the checked files into commits |
+| `c` | commit the checked files with your own message |
+| `q` | quit |
+
+In the AI plan: `↑` `↓` pick a commit, `e` edit its message, `Enter` commit it, `A` commit all, `Esc` close. Nothing is committed until you press `Enter` or `A`.
+
+Only file paths and short diff excerpts are sent to OpenRouter. Files that look like credentials (`.env`, keys) are left out.
+
+> Not the same as the built-in `fsr commit`: that uses Claude (`ANTHROPIC_API_KEY`) and commits every group after one confirm. `fsr ai-commit` lets you pick the files and review each commit first.
 
 ### plugin storage
 
