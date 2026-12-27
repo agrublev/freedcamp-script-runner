@@ -70,6 +70,14 @@ irm https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Developme
 > ✅ Native builds for **Apple Silicon & Intel Macs, Linux x64 & ARM64 (static musl — works on any distro), Windows x64 & ARM64**.
 > Re-run the same line to upgrade. Verify with `fsr -v`. No Node needed — unless you use plugins. 😄
 
+Already use Node (18+)? Install it from npm instead:
+
+```bash
+npm i -g fscr
+```
+
+> Upgrade an npm install with `npm i -g fscr@latest`, not `fsr self-update`.
+
 Prefer building from source? `cargo install --git https://github.com/agrublev/freedcamp-script-runner --branch Development`
 
 ---
@@ -147,7 +155,7 @@ Real Node.js. Executed directly. Documented inline. No extra files. 💥
 | 🔗 `fsr run-s t1 t2` | run tasks sequentially, one after another                           |
 | ⚡ `fsr run-p t1 t2` | run tasks in parallel, at the same time                             |
 | ✨ `fsr generate`    | import `package.json` scripts → `fscripts.md`                       |
-| 🪄 `fsr init`        | convert `package.json` scripts → `fscripts.md` (`--shims` points them at fsr, `--badge`; `--dev-dep` once the native `fscr` is on npm) |
+| 🪄 `fsr init`        | convert `package.json` scripts → `fscripts.md` (`--shims` points them at fsr, `--badge` adds a README badge, `--dev-dep` adds `fscr` to devDependencies) |
 | 🔁 `fsr sync`        | add new `package.json` scripts to `fscripts.md` (`--check` fails CI when some are missing) |
 | 🧾 `fsr list --json` | tasks as JSON (category, script, heading line) for editors and tools |
 | 🛰️ `fsr mcp`         | MCP server: AI agents list and run your tasks (`list_tasks`, `run_task`) |
@@ -723,7 +731,15 @@ irm https://raw.githubusercontent.com/agrublev/freedcamp-script-runner/Developme
 
 The installer downloads the right binary from the latest [GitHub Release](https://github.com/agrublev/freedcamp-script-runner/releases), verifies its SHA-256, and installs to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\fsr`, added to PATH). It supports Intel and Apple Silicon Macs, Linux x64 and ARM64, and Windows x64 and ARM64. Pin a version with `FSR_VERSION=v7.7.3`, set a custom install directory with `FSR_INSTALL_DIR`, or re-run the same command to upgrade.
 
-Existing installs can update themselves without re-running an installer:
+npm (any OS, needs Node 18+):
+
+```bash
+npm i -g fscr
+```
+
+This installs the same binary for your platform, so don't use `--omit=optional`. Upgrade with `npm i -g fscr@latest`.
+
+Installs made with the scripts above (not npm) can update themselves without re-running an installer:
 
 ```bash
 fsr self-update
@@ -733,7 +749,7 @@ Use `fsr self-update --yes` for non-interactive automation. It downloads the mat
 
 From source (needs Rust): `cargo install --git https://github.com/agrublev/freedcamp-script-runner --branch Development`
 
-The core CLI needs no Node runtime. Plugins run in Node and need Node 22+ installed.
+The core CLI needs no Node runtime, unless you install it from npm. Plugins run in Node and need Node 22+ installed.
 
 Maintainers: pushing a `v*` tag runs `.github/workflows/release-rust.yml`, which builds all platforms and publishes the release with SHA-256 checksums.
 
